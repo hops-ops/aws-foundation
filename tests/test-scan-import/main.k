@@ -64,6 +64,90 @@ _ipam = lambda name: str, account: str -> any {
 
 _items = [
     # =========================================================================
+    # Each account's ProviderConfig carries its own account-name label
+    # =========================================================================
+    # The label is per ProviderConfig. It must not stick to the Foundation's
+    # labels: the second account would get the first account's name, and every
+    # Network and RAMShare would get it too.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-account-name-label-is-per-providerconfig"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "labels"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    region = "us-east-1"
+                    labels = {team = "platform"}
+                    organizationalUnits = [{path = "Workloads"}]
+                    accounts = [
+                        {name = "prod", email = "prod@test.com", ou = "Workloads"}
+                        {name = "legacy", email = "legacy@test.com"}
+                    ]
+                    networks = [{name = "legacy-vpc", account = "legacy", region = "us-east-1"}]
+                    ramShares = [{
+                        name = "pools"
+                        resources = [{name = "pool", arn = "arn:aws:ec2::444444444444:ipam-pool/ipam-pool-0abc"}]
+                        principals = [{name = "prod", type = "account", accountRef = "prod"}]
+                    }]
+                }
+            }
+            observedResources = [
+                _organization("labels", [
+                    {name = "prod", id = "333333333333", ready = True}
+                    {name = "legacy", id = "444444444444", ready = True}
+                ], {})
+            ]
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "labels-pc-prod"
+                    spec.forProvider.manifest.metadata.labels = {
+                        "hops.ops.com.ai/account-name" = "prod"
+                        "hops.ops.com.ai/foundation" = "labels"
+                        team = "platform"
+                    }
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "labels-pc-legacy"
+                    spec.forProvider.manifest.metadata.labels = {
+                        "hops.ops.com.ai/account-name" = "legacy"
+                        "hops.ops.com.ai/foundation" = "labels"
+                        team = "platform"
+                    }
+                }
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "labels-legacy-vpc"
+                    spec = {
+                        labels.team = "platform"
+                        "(contains(keys(labels), 'hops.ops.com.ai/account-name'))" = False
+                    }
+                }
+                {
+                    apiVersion = _child
+                    kind = "RAMShare"
+                    metadata.name = "labels-pools"
+                    spec = {
+                        labels.team = "platform"
+                        "(contains(keys(labels), 'hops.ops.com.ai/account-name'))" = False
+                    }
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
     # Names and IDs that look like numbers stay strings in every area
     # =========================================================================
     # A ProviderConfig named after an account ID, an OU or account named like a

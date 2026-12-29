@@ -39,7 +39,7 @@ spec:
       metadata:
         name: {{ $accountName | toJson }}
         namespace: {{ $memberPCs.namespace }}
-        labels: {{ merge $state.foundation.labels (dict "hops.ops.com.ai/account-name" $accountName) | toJson }}
+        labels: {{ merge (dict) $state.foundation.labels (dict "hops.ops.com.ai/account-name" $accountName) | toJson }}
       spec:
         assumeRoleChain:
           - roleARN: arn:aws:iam::{{ $accountId }}:role/OrganizationAccountAccessRole
