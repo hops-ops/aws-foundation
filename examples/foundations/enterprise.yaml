@@ -205,7 +205,11 @@ spec:
   # IPAM - Hierarchical IP pools
   # ---------------------------------------------------------------------------
   ipam:
-    delegatedAdminAccount: acme-platform
+    # Created with spec.providerConfigRef (the management account). To host the
+    # IPAM in the delegated administrator account instead, point it at that
+    # account's ProviderConfig:
+    #   providerConfigRef:
+    #     name: acme-platform
     region: us-east-1
     operatingRegions:
       - us-east-1

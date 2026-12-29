@@ -23,7 +23,14 @@ spec:
     name: {{ $share.providerConfigRef.name }}
     kind: {{ $share.providerConfigRef.kind | default "ProviderConfig" }}
   region: {{ $share.region }}
-  name: {{ $state.foundation.name }}-{{ $share.name }}
+  name: {{ $share.shareName | toJson }}
+  {{- if $share.externalName }}
+  externalName: {{ $share.externalName | toJson }}
+  {{- end }}
+  {{- if $share.forProvider }}
+  forProvider:
+    {{- toYaml $share.forProvider | nindent 4 }}
+  {{- end }}
   labels: {{ $state.foundation.labels | toJson }}
   allowExternalPrincipals: {{ $share.allowExternalPrincipals }}
   {{- if gt (len $share.permissionArns) 0 }}
