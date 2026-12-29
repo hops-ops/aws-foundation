@@ -11,8 +11,8 @@
 #
 # How to read it:
 # - `externalName` is the AWS ID (or ARN) of the existing resource
-# - `forProvider` carries values exactly as they are in AWS (description,
-#   tags), replacing what the packages would otherwise write
+# - `forProvider` carries values exactly as they are in AWS (name,
+#   description, tags), replacing what the packages would otherwise write
 # - account names (`network`, `prod`, `legacy`) stand for account IDs; the
 #   Foundation resolves them from the Organization's status
 
@@ -36,38 +36,66 @@ spec:
   organization:
     externalName: o-abc123def4
     managementPolicies: ["Observe"]
+    featureSet: ALL
+    # Exactly the policy types enabled in AWS ([] when none is).
+    enabledPolicyTypes:
+      - SERVICE_CONTROL_POLICY
     awsServiceAccessPrincipals:
       - ipam.amazonaws.com
       - ram.amazonaws.com
       - sso.amazonaws.com
 
+  # `path` is a key (letters, digits, hyphens). forProvider.tags is the OU's
+  # exact tag set ({} for none); forProvider.name its name in AWS when that is
+  # not the last path segment.
   organizationalUnits:
     - path: Infrastructure
       externalName: ou-ab12-infra001
+      forProvider:
+        tags: {}
     - path: Workloads
       externalName: ou-ab12-work0001
+      forProvider:
+        tags:
+          Owner: "Team: Payments"
     - path: Workloads/Prod
       externalName: ou-ab12-prod0001
+      forProvider:
+        name: "Prod: EU"
+        tags: {}
 
+  # `name` is a key (a Kubernetes name) used for references. forProvider.name
+  # is the account's name in AWS, forProvider.tags its exact tag set.
   accounts:
     - name: network
       email: aws+network@example.com
       ou: Infrastructure
       externalName: "222222222222"
+      forProvider:
+        name: Network
+        tags: {}
     - name: prod
       email: aws+prod@example.com
       ou: Workloads/Prod
       externalName: "333333333333"
-      tags:
-        Owner: "Team: Payments"
+      forProvider:
+        name: Acme Prod
+        tags:
+          Owner: "Team: Payments"
     # No `ou`: this account sits directly under the organization root.
     - name: legacy
       email: aws+legacy@example.com
       externalName: "444444444444"
+      forProvider:
+        name: Legacy Billing (2019)
+        tags: {}
 
   delegatedAdministrators:
     - servicePrincipal: ipam.amazonaws.com
       account: network
+    # An account that is not in this spec, by its ID.
+    - servicePrincipal: guardduty.amazonaws.com
+      accountId: "555555555555"
 
   # ---------------------------------------------------------------------------
   # Identity Center

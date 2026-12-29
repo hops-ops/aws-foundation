@@ -106,8 +106,24 @@ spec:
               # =============================================================================
               organization:
                 type: object
-                description: AWS Organization configuration. Passed to Organization XRD.
+                description: |
+                  AWS Organization configuration. Passed to Organization XRD:
+                  externalName, managementPolicies, awsServiceAccessPrincipals,
+                  featureSet and enabledPolicyTypes.
                 x-kubernetes-preserve-unknown-fields: true
+                properties:
+                  featureSet:
+                    type: string
+                    description: Feature set of the organization, ALL (the Organization XRD's default) or CONSOLIDATED_BILLING.
+                  enabledPolicyTypes:
+                    type: array
+                    description: |
+                      Policy types enabled in the organization root, exactly as listed.
+                      An empty list enables none. When absent, the Organization XRD's
+                      defaults apply (SERVICE_CONTROL_POLICY, TAG_POLICY, BACKUP_POLICY,
+                      AISERVICES_OPT_OUT_POLICY).
+                    items:
+                      type: string
 
               organizationalUnits:
                 type: array
@@ -124,6 +140,14 @@ spec:
                       type: string
                       description: OU path (e.g., Security, Workloads/Prod).
                       pattern: ^[a-zA-Z0-9-]+(/[a-zA-Z0-9-]+)*$
+                    forProvider:
+                      type: object
+                      description: |
+                        Passed to the Organization XRD: overrides any forProvider field on the
+                        OrganizationalUnit resource (tags replaces the whole tag set). Use it to
+                        import an OU as it is: `name` when the AWS name is not the last path
+                        segment (e.g. it contains spaces), `tags` for its exact tags ({} for none).
+                      x-kubernetes-preserve-unknown-fields: true
 
               accounts:
                 type: array
@@ -154,6 +178,14 @@ spec:
                         no declared path is not passed to the Organization at all.
                         Omit (or leave empty) to place the account directly under the
                         organization root, e.g. an existing account that was never moved into an OU.
+                    forProvider:
+                      type: object
+                      description: |
+                        Passed through the Organization XRD to the Account XRD: overrides any
+                        forProvider field on the organizations Account resource (tags replaces the
+                        whole tag set). Use it to import an account as it is: `name` for its AWS
+                        account name (default: the name above), `tags` for its exact tags ({} for none).
+                      x-kubernetes-preserve-unknown-fields: true
 
               delegatedAdministrators:
                 type: array
@@ -162,7 +194,6 @@ spec:
                   type: object
                   required:
                   - servicePrincipal
-                  - account
                   x-kubernetes-preserve-unknown-fields: true
                   properties:
                     servicePrincipal:
@@ -170,7 +201,15 @@ spec:
                       description: AWS service principal (e.g., sso.amazonaws.com).
                     account:
                       type: string
-                      description: Account name from spec.accounts[].name.
+                      description: |
+                        Account name from spec.accounts[].name. One of account or accountId
+                        is required (the Organization composition fails otherwise).
+                    accountId:
+                      type: string
+                      description: |
+                        AWS account ID of the delegated administrator (e.g., 123456789012), for
+                        an account that is not in spec.accounts. Takes precedence over account.
+                      pattern: ^[0-9]{12}$
 
               # =============================================================================
               # Identity Center - passed to aws-identity-center XRD

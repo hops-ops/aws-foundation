@@ -36,6 +36,8 @@
 {{- $tags := merge (dict) $defaults ($spec.tags | default dict) }}
 
 # Organization spec with defaults
+# (enabledPolicyTypes is exact when stated: an empty list means "none enabled", which
+# `default` cannot tell from absent, so effective keeps whether the key was given)
 {{- $organization := $spec.organization | default dict }}
 {{- $organizationalUnits := $spec.organizationalUnits | default list }}
 {{- $accounts := $spec.accounts | default list }}
@@ -92,6 +94,9 @@
         "externalName" ($organization.externalName | default "")
         "managementPolicies" ($organization.managementPolicies | default ($spec.managementPolicies | default (list "*")))
         "awsServiceAccessPrincipals" ($organization.awsServiceAccessPrincipals | default list)
+        "featureSet" ($organization.featureSet | default "")
+        "enabledPolicyTypesStated" (hasKey $organization "enabledPolicyTypes")
+        "enabledPolicyTypes" ($organization.enabledPolicyTypes | default list)
       )
       "organizationalUnits" $organizationalUnits
       "accounts" $accounts

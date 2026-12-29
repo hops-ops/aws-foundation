@@ -725,7 +725,7 @@ Already have an AWS Organization, Identity Center, IPAM, RAM shares, or VPCs? A 
 **How importing works**
 - `externalName` is the ID (or ARN) of the resource that already exists. It is adopted, not created.
 - `managementPolicies` say what Crossplane may do. `["Observe"]` reads AWS and changes nothing. `["Create", "Observe", "Update", "LateInitialize"]` manages a resource but never deletes it. Set it for the whole Foundation, or on one organization, OU, account, group, permission set, pool, share, or network.
-- `forProvider` carries a value exactly as it is in AWS (a description, the whole tag set) in place of what the packages would write, so taking over management later changes nothing.
+- `forProvider` carries a value exactly as it is in AWS (a name, a description, the whole tag set) in place of what the packages would write, so taking over management later changes nothing.
 - The Foundation still creates a ProviderConfig per account. They live in the control plane, not in AWS, in `memberAccountsProviderConfigs.namespace` (default `default`): use the Foundation's namespace, so that an IPAM, RAM share, or network that names an account finds it.
 
 ```yaml
@@ -745,21 +745,44 @@ spec:
   # aws organizations describe-organization
   organization:
     externalName: o-abc123xyz
+    featureSet: ALL
+    enabledPolicyTypes:          # Exactly these. [] means none
+      - SERVICE_CONTROL_POLICY
 
   # OU paths hold letters, digits, and hyphens only
   organizationalUnits:
     - path: Workloads
       externalName: ou-abc1-workloads
+      forProvider:
+        tags: {}                 # Exactly the tags it has: none
+    - path: Workloads/Prod-EU
+      externalName: ou-abc1-prodeu
+      forProvider:
+        name: Prod EU            # The OU's name in AWS, when it is not the path segment
+        tags: {}
 
   accounts:
-    - name: acme-prod
+    - name: acme-prod            # A key: a Kubernetes name
       email: aws-prod@acme.example.com
-      ou: Workloads              # Must be a path in organizationalUnits
+      ou: Workloads/Prod-EU      # Must be a path in organizationalUnits
       externalName: "222222222222"
+      forProvider:
+        name: Acme Prod          # The account's name in AWS
+        tags:                    # Exactly the tags it has
+          Environment: prod
     # No ou: the account sits directly under the organization root
     - name: acme-legacy
       email: aws-legacy@acme.example.com
       externalName: "333333333333"
+      forProvider:
+        name: Legacy Billing (2019)
+        tags: {}
+
+  delegatedAdministrators:
+    - servicePrincipal: ipam.amazonaws.com
+      account: acme-prod         # An account of this Foundation, by name
+    - servicePrincipal: guardduty.amazonaws.com
+      accountId: "555555555555"  # Any other account, by ID
 
   # Groups, users, and permission sets are passed to IdentityCenter as given
   identityCenter:
@@ -826,6 +849,8 @@ spec:
           type: account
           accountRef: acme-legacy
 ```
+
+**The organization as it is.** Without `forProvider`, an account is named after its `name` and OUs and accounts get the default tags (`hops.ops.com.ai/managed`, `hops.ops.com.ai/foundation`, ...), which an organization that Hops did not create does not have. `forProvider.name` states the real name, and `forProvider.tags` the exact tag set (`{}` for none), of an OU or an account. `organization.featureSet` and `organization.enabledPolicyTypes` state the organization's own settings: when `enabledPolicyTypes` is absent the Organization enables its four default types, and an empty list means none.
 
 **Accounts directly under the organization root.** An existing account that was never moved into an OU is declared in `accounts` without an `ou`. It gets a ProviderConfig and is resolved by name like any other account: as an assignment target, a RAM share principal, or a network's `account`. The ProviderConfig assumes `OrganizationAccountAccessRole`: an account that joined the organization by invitation only has that role if you created it. An account whose `ou` is not a path in `organizationalUnits` is left out of the Organization.
 

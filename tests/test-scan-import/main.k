@@ -748,6 +748,415 @@ _items = [
             ]
         }
     }
+    # =========================================================================
+    # The organization as it is: AWS names, exact tags, policy types, delegates
+    # =========================================================================
+    # What AWS holds is rarely what the packages would write: account names have
+    # capitals and spaces, OUs and accounts carry their own tags (or none), only
+    # some policy types are enabled, and a delegated administrator may be an
+    # account that is not in the spec. `forProvider` states those values; the
+    # Foundation hands them to the Organization untouched.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-account-aws-name-in-ou-and-at-root"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "names"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    organizationalUnits = [{path = "Security", externalName = "ou-ab12-security"}]
+                    accounts = [
+                        {
+                            name = "audit"
+                            email = "aws+audit@test.com"
+                            ou = "Security"
+                            externalName = "222222222222"
+                            forProvider.name = "Audit: Log Archive #1"
+                        }
+                        {
+                            name = "legacy"
+                            email = "aws+legacy@test.com"
+                            externalName = "444444444444"
+                            forProvider.name = "Legacy Billing (2019)"
+                        }
+                        # No forProvider: nothing is passed on, the account is named after its key
+                        {name = "plain", email = "plain@test.com", ou = "Security"}
+                    ]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "names"
+                    spec = {
+                        organizationalUnits = [{
+                            path = "Security"
+                            externalName = "ou-ab12-security"
+                            accounts = [
+                                {
+                                    name = "audit"
+                                    email = "aws+audit@test.com"
+                                    externalName = "222222222222"
+                                    forProvider = {
+                                        name = "Audit: Log Archive #1"
+                                        "(length(keys(@)))" = 1
+                                    }
+                                }
+                                {
+                                    name = "plain"
+                                    email = "plain@test.com"
+                                    "(contains(keys(@), 'forProvider'))" = False
+                                }
+                            ]
+                        }]
+                        accounts = [{
+                            name = "legacy"
+                            email = "aws+legacy@test.com"
+                            externalName = "444444444444"
+                            forProvider = {
+                                name = "Legacy Billing (2019)"
+                                "(length(keys(@)))" = 1
+                            }
+                        }]
+                        # Not stated: the Organization keeps its own defaults
+                        organization = {
+                            "(contains(keys(@), 'featureSet'))" = False
+                            "(contains(keys(@), 'enabledPolicyTypes'))" = False
+                        }
+                    }
+                }
+            ]
+        }
+    }
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-exact-tags-on-accounts-and-ous"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "tags"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    tags = {team = "platform"}
+                    organizationalUnits = [
+                        # {} is a statement: this OU has no tags in AWS
+                        {path = "Security", externalName = "ou-ab12-security", forProvider.tags = {}}
+                        {path = "Workloads", externalName = "ou-ab12-workloads", forProvider.tags = {Owner = "Team: Payments"}}
+                    ]
+                    accounts = [
+                        {name = "audit", email = "audit@test.com", ou = "Security", externalName = "222222222222", forProvider.tags = {}}
+                        {name = "prod", email = "prod@test.com", ou = "Workloads", externalName = "333333333333", forProvider.tags = {Environment = "prod"}}
+                        {name = "legacy", email = "legacy@test.com", externalName = "444444444444", forProvider.tags = {}}
+                    ]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "tags"
+                    spec = {
+                        organizationalUnits = [
+                            {
+                                path = "Security"
+                                forProvider = {
+                                    "(length(keys(tags)))" = 0
+                                    "(length(keys(@)))" = 1
+                                }
+                                accounts = [{
+                                    name = "audit"
+                                    forProvider = {
+                                        "(length(keys(tags)))" = 0
+                                        "(length(keys(@)))" = 1
+                                    }
+                                }]
+                            }
+                            {
+                                path = "Workloads"
+                                forProvider = {
+                                    tags = {Owner = "Team: Payments"}
+                                    "(length(keys(tags)))" = 1
+                                    "(length(keys(@)))" = 1
+                                }
+                                accounts = [{
+                                    name = "prod"
+                                    forProvider = {
+                                        tags = {Environment = "prod"}
+                                        "(length(keys(tags)))" = 1
+                                        "(length(keys(@)))" = 1
+                                    }
+                                }]
+                            }
+                        ]
+                        accounts = [{
+                            name = "legacy"
+                            forProvider = {
+                                "(length(keys(tags)))" = 0
+                                "(length(keys(@)))" = 1
+                            }
+                        }]
+                    }
+                }
+            ]
+        }
+    }
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-one-enabled-policy-type"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "one-type"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    organization = {
+                        externalName = "o-abc123def4"
+                        featureSet = "ALL"
+                        enabledPolicyTypes = ["SERVICE_CONTROL_POLICY"]
+                    }
+                    organizationalUnits = [{path = "Security"}]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "one-type"
+                    spec.organization = {
+                        managementPolicies = ["Observe"]
+                        featureSet = "ALL"
+                        enabledPolicyTypes = ["SERVICE_CONTROL_POLICY"]
+                        "(length(keys(@)))" = 3
+                    }
+                }
+            ]
+        }
+    }
+
+    # An empty list is a statement too: no policy type is enabled. It must reach
+    # the Organization as [], not be dropped in favour of the four defaults.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-no-enabled-policy-types"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "no-types"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    organization = {
+                        externalName = "o-abc123def4"
+                        featureSet = "CONSOLIDATED_BILLING"
+                        enabledPolicyTypes = []
+                        awsServiceAccessPrincipals = []
+                    }
+                    organizationalUnits = [{path = "Security"}]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "no-types"
+                    spec.organization = {
+                        managementPolicies = ["Observe"]
+                        featureSet = "CONSOLIDATED_BILLING"
+                        enabledPolicyTypes = []
+                        # An empty list of principals is the Organization's default: left out
+                        "(length(keys(@)))" = 3
+                    }
+                }
+            ]
+        }
+    }
+
+    # A delegated administrator is an account of this Foundation (by name) or
+    # any other account (by ID).
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-delegated-administrators"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "delegates"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    accounts = [{name = "network", email = "network@test.com", externalName = "222222222222"}]
+                    delegatedAdministrators = [
+                        {servicePrincipal = "ipam.amazonaws.com", account = "network"}
+                        {servicePrincipal = "guardduty.amazonaws.com", accountId = "012345670123"}
+                    ]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "delegates"
+                    spec.delegatedAdministrators = [
+                        {
+                            servicePrincipal = "ipam.amazonaws.com"
+                            accountRef.name = "network"
+                            "(length(keys(@)))" = 2
+                        }
+                        {
+                            servicePrincipal = "guardduty.amazonaws.com"
+                            accountId = "012345670123"
+                            "(length(keys(@)))" = 2
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+
+    # The whole organization part at once: the Organization XR carries exactly
+    # what was stated, field for field.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-organization-exactly-as-stated"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "acme"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    providerConfigRef = {name = "aws-management", kind = "ProviderConfig"}
+                    organization = {
+                        externalName = "o-abc123def4"
+                        managementPolicies = ["Observe"]
+                        featureSet = "ALL"
+                        enabledPolicyTypes = ["SERVICE_CONTROL_POLICY"]
+                        awsServiceAccessPrincipals = ["ipam.amazonaws.com", "sso.amazonaws.com"]
+                    }
+                    organizationalUnits = [
+                        {path = "Security", externalName = "ou-ab12-security", forProvider.tags = {}}
+                        {path = "Workloads", externalName = "ou-ab12-workloads", forProvider.tags = {Owner = "Team: Payments"}}
+                        {path = "Workloads/Prod-EU", externalName = "ou-ab12-prodeu", forProvider = {name = "Prod EU", tags = {}}}
+                    ]
+                    accounts = [
+                        {
+                            name = "audit"
+                            email = "aws+audit@test.com"
+                            ou = "Security"
+                            externalName = "222222222222"
+                            forProvider = {name = "Audit", tags = {}}
+                        }
+                        {
+                            name = "prod"
+                            email = "aws+prod@test.com"
+                            ou = "Workloads/Prod-EU"
+                            externalName = "333333333333"
+                            forProvider = {name = "Acme Prod", tags = {Environment = "prod"}}
+                        }
+                        {
+                            name = "legacy"
+                            email = "aws+legacy@test.com"
+                            externalName = "444444444444"
+                            forProvider = {name = "Legacy Billing (2019)", tags = {}}
+                        }
+                    ]
+                    delegatedAdministrators = [
+                        {servicePrincipal = "ipam.amazonaws.com", account = "audit"}
+                        {servicePrincipal = "guardduty.amazonaws.com", accountId = "555555555555"}
+                    ]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "acme"
+                    spec = {
+                        managementPolicies = ["Observe"]
+                        externalName = "o-abc123def4"
+                        providerConfigRef = {name = "aws-management", kind = "ProviderConfig"}
+                        organization = {
+                            managementPolicies = ["Observe"]
+                            featureSet = "ALL"
+                            enabledPolicyTypes = ["SERVICE_CONTROL_POLICY"]
+                            awsServiceAccessPrincipals = ["ipam.amazonaws.com", "sso.amazonaws.com"]
+                            "(length(keys(@)))" = 4
+                        }
+                        organizationalUnits = [
+                            {
+                                path = "Security"
+                                externalName = "ou-ab12-security"
+                                forProvider = {"(length(keys(tags)))" = 0, "(length(keys(@)))" = 1}
+                                accounts = [{
+                                    name = "audit"
+                                    email = "aws+audit@test.com"
+                                    externalName = "222222222222"
+                                    forProvider = {name = "Audit", "(length(keys(tags)))" = 0, "(length(keys(@)))" = 2}
+                                    "(length(keys(@)))" = 4
+                                }]
+                                "(length(keys(@)))" = 4
+                            }
+                            {
+                                path = "Workloads"
+                                externalName = "ou-ab12-workloads"
+                                forProvider = {tags = {Owner = "Team: Payments"}, "(length(keys(tags)))" = 1, "(length(keys(@)))" = 1}
+                                "(length(keys(@)))" = 3
+                            }
+                            {
+                                path = "Workloads/Prod-EU"
+                                externalName = "ou-ab12-prodeu"
+                                forProvider = {name = "Prod EU", "(length(keys(tags)))" = 0, "(length(keys(@)))" = 2}
+                                accounts = [{
+                                    name = "prod"
+                                    email = "aws+prod@test.com"
+                                    externalName = "333333333333"
+                                    forProvider = {name = "Acme Prod", tags = {Environment = "prod"}, "(length(keys(tags)))" = 1, "(length(keys(@)))" = 2}
+                                    "(length(keys(@)))" = 4
+                                }]
+                                "(length(keys(@)))" = 4
+                            }
+                        ]
+                        accounts = [{
+                            name = "legacy"
+                            email = "aws+legacy@test.com"
+                            externalName = "444444444444"
+                            forProvider = {name = "Legacy Billing (2019)", "(length(keys(tags)))" = 0, "(length(keys(@)))" = 2}
+                            "(length(keys(@)))" = 4
+                        }]
+                        delegatedAdministrators = [
+                            {servicePrincipal = "ipam.amazonaws.com", accountRef.name = "audit", "(length(keys(@)))" = 2}
+                            {servicePrincipal = "guardduty.amazonaws.com", accountId = "555555555555", "(length(keys(@)))" = 2}
+                        ]
+                    }
+                }
+            ]
+        }
+    }
 ]
 
 items = _items

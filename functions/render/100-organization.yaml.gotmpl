@@ -32,6 +32,12 @@ spec:
     {{- if gt (len $org.awsServiceAccessPrincipals) 0 }}
     awsServiceAccessPrincipals: {{ toJson $org.awsServiceAccessPrincipals }}
     {{- end }}
+    {{- if $org.featureSet }}
+    featureSet: {{ $org.featureSet | toJson }}
+    {{- end }}
+    {{- if $org.enabledPolicyTypesStated }}
+    enabledPolicyTypes: {{ toJson $org.enabledPolicyTypes }}
+    {{- end }}
   {{- if gt (len $org.ousWithAccounts) 0 }}
   organizationalUnits:
     {{- range $ou := $org.ousWithAccounts }}
@@ -41,6 +47,9 @@ spec:
       {{- end }}
       {{- if $ou.managementPolicies }}
       managementPolicies: {{ toJson $ou.managementPolicies }}
+      {{- end }}
+      {{- with $ou.forProvider }}
+      forProvider: {{ toJson . }}
       {{- end }}
       {{- $ouAccounts := $ou.accounts | default list }}
       {{- if gt (len $ouAccounts) 0 }}
@@ -57,6 +66,9 @@ spec:
           {{- if $account.tags }}
           tags:
             {{- toYaml $account.tags | nindent 12 }}
+          {{- end }}
+          {{- with $account.forProvider }}
+          forProvider: {{ toJson . }}
           {{- end }}
         {{- end }}
       {{- end }}
@@ -78,14 +90,23 @@ spec:
       tags:
         {{- toYaml $account.tags | nindent 8 }}
       {{- end }}
+      {{- with $account.forProvider }}
+      forProvider: {{ toJson . }}
+      {{- end }}
     {{- end }}
   {{- end }}
   {{- if gt (len $eff.delegatedAdministrators) 0 }}
   delegatedAdministrators:
     {{- range $da := $eff.delegatedAdministrators }}
     - servicePrincipal: {{ $da.servicePrincipal }}
+      {{- /* An account of this Foundation by name, or any account by its ID */}}
+      {{- if $da.account }}
       accountRef:
         name: {{ $da.account | toJson }}
+      {{- end }}
+      {{- if $da.accountId }}
+      accountId: {{ $da.accountId | toJson }}
+      {{- end }}
     {{- end }}
   {{- end }}
 {{- end }}
