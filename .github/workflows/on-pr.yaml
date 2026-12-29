@@ -38,6 +38,8 @@ jobs:
           { "example": "examples/foundations/enterprise.yaml" },
           { "example": "examples/foundations/enterprise.yaml", "observed_resources": "examples/test/mocks/observed-resources/enterprise/steps/1" },
           { "example": "examples/foundations/import-existing.yaml" },
+          { "example": "examples/foundations/scan-import.yaml" },
+          { "example": "examples/foundations/scan-import.yaml", "observed_resources": "examples/test/mocks/observed-resources/scan-import/steps/1" },
           { "example": "examples/foundations/with-networks.yaml" },
           { "example": "examples/foundations/with-ram-shares.yaml" }
         ]

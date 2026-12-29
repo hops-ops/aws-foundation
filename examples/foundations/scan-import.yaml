@@ -1,0 +1,184 @@
+# Scan Import: observe an existing AWS organization without changing it
+# =====================================================================
+# The shape `hops scan` writes: one Foundation that adopts what already exists.
+# Everything is Observe-only, so applying it reads AWS and changes nothing.
+#
+# What it adopts:
+# - the Organization, its OUs, accounts in OUs and an account under the root
+# - Identity Center groups, users, permission sets and their assignments
+# - the IPAM (hosted in the network account), a custom scope and its pools
+# - a RAM share of an IPAM pool
+#
+# How to read it:
+# - `externalName` is the AWS ID (or ARN) of the existing resource
+# - `forProvider` carries values exactly as they are in AWS (description,
+#   tags), replacing what the packages would otherwise write
+# - account names (`network`, `prod`, `legacy`) stand for account IDs; the
+#   Foundation resolves them from the Organization's status
+
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: Foundation
+metadata:
+  name: acme
+  namespace: default
+spec:
+  managementPolicies: ["Observe"]
+
+  providerConfigRef:
+    name: aws-management
+    kind: ProviderConfig
+
+  region: us-east-1
+
+  # ---------------------------------------------------------------------------
+  # Organization, OUs and accounts
+  # ---------------------------------------------------------------------------
+  organization:
+    externalName: o-abc123def4
+    managementPolicies: ["Observe"]
+    awsServiceAccessPrincipals:
+      - ipam.amazonaws.com
+      - ram.amazonaws.com
+      - sso.amazonaws.com
+
+  organizationalUnits:
+    - path: Infrastructure
+      externalName: ou-ab12-infra001
+    - path: Workloads
+      externalName: ou-ab12-work0001
+    - path: Workloads/Prod
+      externalName: ou-ab12-prod0001
+
+  accounts:
+    - name: network
+      email: aws+network@example.com
+      ou: Infrastructure
+      externalName: "222222222222"
+    - name: prod
+      email: aws+prod@example.com
+      ou: Workloads/Prod
+      externalName: "333333333333"
+      tags:
+        Owner: "Team: Payments"
+    # No `ou`: this account sits directly under the organization root.
+    - name: legacy
+      email: aws+legacy@example.com
+      externalName: "444444444444"
+
+  delegatedAdministrators:
+    - servicePrincipal: ipam.amazonaws.com
+      account: network
+
+  # ---------------------------------------------------------------------------
+  # Identity Center
+  # ---------------------------------------------------------------------------
+  identityCenter:
+    region: us-east-1
+    identityStoreId: d-1234567890
+    instanceArn: arn:aws:sso:::instance/ssoins-abcdef
+
+    groups:
+      - name: admins
+        displayName: "Cloud: Admins"
+        externalName: 94482488-3041-7026-18f3-be45837cd0e4
+        forProvider:
+          description: "Synced from Okta: cloud-admins"
+
+    users:
+      - username: jane
+        email: jane@example.com
+        firstName: Jane
+        lastName: Doe
+        displayName: "Doe, Jane: SRE"
+        externalName: 84a8c4c8-9071-70d5-2c4e-9b0f3a1d5e77
+        groups:
+          - admins
+
+    permissionSets:
+      - name: AdministratorAccess
+        # Empty on purpose: the permission set has no description in AWS.
+        description: ""
+        externalName: arn:aws:sso:::permissionSet/ssoins-abcdef/ps-1234567890abcdef,arn:aws:sso:::instance/ssoins-abcdef
+        managedPolicies:
+          - arn:aws:iam::aws:policy/AdministratorAccess
+        # The exact tags in AWS, nothing merged in.
+        forProvider:
+          tags:
+            CostCenter: "1234"
+        # Not a full accounts x groups grid, so each assignment is listed.
+        assignments:
+          - accountId: legacy
+            principal: {type: GROUP, name: admins}
+          - accountId: prod
+            principal: {type: USER, name: jane}
+          # A group that is not in this spec, by its Identity Store ID.
+          - accountId: network
+            principal: {type: GROUP, id: 44b8f4e8-20a1-7095-6b7c-8d9e0f1a2b3c}
+
+  # ---------------------------------------------------------------------------
+  # IPAM, hosted in the delegated administrator account
+  # ---------------------------------------------------------------------------
+  ipam:
+    externalName: ipam-0abc123def4567890
+    # The ProviderConfig the Foundation creates for the `network` account.
+    providerConfigRef:
+      name: network
+      kind: ProviderConfig
+    region: us-east-1
+    operatingRegions:
+      - us-east-1
+    forProvider:
+      description: "Acme: address plan"
+      tags:
+        Name: acme
+
+    scopes:
+      - name: lab
+        externalName: ipam-scope-0abc123def4567890
+        forProvider:
+          description: "Lab: overlaps 10/8 on purpose"
+          tags: {}
+
+    pools:
+      ipv4:
+        - name: global
+          externalName: ipam-pool-0aaa111bbb222ccc3
+          cidr: 10.0.0.0/8
+          cidrExternalName: 10.0.0.0/8_ipam-pool-0aaa111bbb222ccc3
+          forProvider:
+            description: "All of Acme: 10/8"
+            tags:
+              Name: global
+        - name: lab
+          scopeRef: lab
+          externalName: ipam-pool-0ddd444eee555fff6
+          cidr: 10.0.0.0/16
+          cidrExternalName: 10.0.0.0/16_ipam-pool-0ddd444eee555fff6
+          forProvider:
+            description: ""
+            tags: {}
+
+  # ---------------------------------------------------------------------------
+  # RAM share of the global pool, owned by the network account
+  # ---------------------------------------------------------------------------
+  ramShares:
+    - name: ipam-pools
+      externalName: arn:aws:ram:us-east-1:222222222222:resource-share/7ab73972-b505-7e2a-911a-1b0e6a4c5d3f
+      # The share's name in AWS (the default would be acme-ipam-pools).
+      shareName: "Network: IPAM pools"
+      providerConfigRef:
+        name: network
+        kind: ProviderConfig
+      forProvider:
+        tags:
+          Owner: "Team: Network"
+      resources:
+        - name: global
+          ipamPoolRef: global
+      principals:
+        - name: legacy
+          type: account
+          accountRef: legacy
+        - name: workloads
+          type: organizationalUnit
+          ouRef: Workloads

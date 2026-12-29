@@ -1,0 +1,26 @@
+# IdentityCenter XR - observed
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: IdentityCenter
+metadata:
+  name: acme-identity-center
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: identity-center
+    gotemplating.fn.crossplane.io/composition-resource-name: identity-center
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: Available
+      lastTransitionTime: "2024-01-01T00:00:00Z"
+  identityStore:
+    groups:
+      - name: admins
+        id: 94482488-3041-7026-18f3-be45837cd0e4
+    users:
+      - name: jane
+        id: 84a8c4c8-9071-70d5-2c4e-9b0f3a1d5e77
+  permissionSets:
+    - name: AdministratorAccess
+      arn: arn:aws:sso:::permissionSet/ssoins-abcdef/ps-1234567890abcdef
+  ready: true

@@ -1,0 +1,30 @@
+# IPAM XR - observed
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: IPAM
+metadata:
+  name: acme-ipam
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: ipam
+    gotemplating.fn.crossplane.io/composition-resource-name: ipam
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: Available
+      lastTransitionTime: "2024-01-01T00:00:00Z"
+  id: ipam-0abc123def4567890
+  arn: arn:aws:ec2::222222222222:ipam/ipam-0abc123def4567890
+  privateDefaultScopeId: ipam-scope-0aaa111bbb222ccc3
+  publicDefaultScopeId: ipam-scope-0ddd444eee555fff6
+  pools:
+    ipv4:
+      - name: global
+        id: ipam-pool-0aaa111bbb222ccc3
+        arn: arn:aws:ec2::222222222222:ipam-pool/ipam-pool-0aaa111bbb222ccc3
+        cidr: 10.0.0.0/8
+      - name: lab
+        id: ipam-pool-0ddd444eee555fff6
+        arn: arn:aws:ec2::222222222222:ipam-pool/ipam-pool-0ddd444eee555fff6
+        cidr: 10.0.0.0/16
+  ready: true

@@ -64,6 +64,139 @@ _ipam = lambda name: str, account: str -> any {
 
 _items = [
     # =========================================================================
+    # An account under the root, referenced by name everywhere
+    # =========================================================================
+    # `legacy` has no `ou`. It is passed to the Organization's root-level
+    # accounts, and its name resolves to its account ID as an Identity Center
+    # assignment target, as a RAM share principal, and as the account (and
+    # ProviderConfig) of a network and of the IPAM.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-root-account-referenced-by-name"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "root-refs"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    region = "us-east-1"
+                    organizationalUnits = [{path = "Workloads"}]
+                    accounts = [
+                        {name = "prod", email = "prod@test.com", ou = "Workloads", externalName = "333333333333"}
+                        {name = "legacy", email = "legacy@test.com", externalName = "444444444444"}
+                    ]
+                    identityCenter = {
+                        identityStoreId = "d-test123"
+                        instanceArn = "arn:aws:sso:::instance/ssoins-test"
+                        groups = [{name = "admins"}]
+                        permissionSets = [
+                            {
+                                name = "Listed"
+                                assignments = [
+                                    {accountId = "legacy", principal = {type = "GROUP", name = "admins"}}
+                                    {accountId = "prod", principal = {type = "GROUP", name = "admins"}}
+                                ]
+                            }
+                            {
+                                name = "Grid"
+                                assignToGroups = ["admins"]
+                                assignToAccounts = ["legacy", "prod"]
+                            }
+                        ]
+                    }
+                    ipam = {
+                        providerConfigRef = {name = "legacy"}
+                        pools.ipv4 = [{name = "global", cidr = "10.0.0.0/8"}]
+                    }
+                    networks = [{name = "legacy-vpc", account = "legacy", region = "us-east-1"}]
+                    ramShares = [{
+                        name = "pools"
+                        resources = [{name = "global", ipamPoolRef = "global"}]
+                        principals = [{name = "legacy", type = "account", accountRef = "legacy"}]
+                    }]
+                }
+            }
+            observedResources = [
+                _organization("root-refs", [
+                    {name = "prod", id = "333333333333", ready = True}
+                    {name = "legacy", id = "444444444444", ready = True}
+                ], {})
+                _ipam("root-refs-ipam", "444444444444")
+            ]
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "root-refs"
+                    spec.accounts = [{name = "legacy", email = "legacy@test.com", externalName = "444444444444"}]
+                    spec.organizationalUnits = [{
+                        path = "Workloads"
+                        accounts = [{name = "prod", email = "prod@test.com", externalName = "333333333333"}]
+                    }]
+                }
+                {
+                    apiVersion = _child
+                    kind = "IdentityCenter"
+                    metadata.name = "root-refs-identity-center"
+                    spec.permissionSets = [
+                        {
+                            name = "Listed"
+                            assignments = [
+                                {accountId = "444444444444", principal = {type = "GROUP", name = "admins"}}
+                                {accountId = "333333333333", principal = {type = "GROUP", name = "admins"}}
+                            ]
+                        }
+                        {
+                            name = "Grid"
+                            assignToGroups = ["admins"]
+                            assignToAccounts = ["444444444444", "333333333333"]
+                        }
+                    ]
+                }
+                {
+                    apiVersion = _child
+                    kind = "IPAM"
+                    metadata.name = "root-refs-ipam"
+                    spec.providerConfigRef = {name = "legacy", kind = "ProviderConfig"}
+                }
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "root-refs-legacy-vpc"
+                    spec.providerConfigRef = {name = "legacy", kind = "ProviderConfig"}
+                }
+                {
+                    apiVersion = _child
+                    kind = "RAMShare"
+                    metadata.name = "root-refs-pools"
+                    spec.principals = [{name = "legacy", type = "account", id = "444444444444"}]
+                    spec.resources = [{
+                        name = "global"
+                        arn = "arn:aws:ec2::444444444444:ipam-pool/ipam-pool-0aaa111bbb222ccc3"
+                    }]
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "root-refs-pc-legacy"
+                    spec.forProvider.manifest = {
+                        kind = "ProviderConfig"
+                        metadata.name = "legacy"
+                        spec.assumeRoleChain = [
+                            {roleARN = "arn:aws:iam::444444444444:role/OrganizationAccountAccessRole"}
+                        ]
+                    }
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
     # Each account's ProviderConfig carries its own account-name label
     # =========================================================================
     # The label is per ProviderConfig. It must not stick to the Foundation's
@@ -142,6 +275,348 @@ _items = [
                         labels.team = "platform"
                         "(contains(keys(labels), 'hops.ops.com.ai/account-name'))" = False
                     }
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # Everything at once, Observe-only
+    # =========================================================================
+    # Organization + accounts in OUs + an account under the root + Identity
+    # Center (assignments that are not a grid, exact tags, empty description)
+    # + IPAM in a member account with a custom scope + an imported RAM share.
+    # Every child XR is Observe-only and gets what was given. The member
+    # ProviderConfigs are the one thing the Foundation creates: they live in
+    # the control plane, not in AWS, and nothing else can reach the accounts.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-everything-observe-only"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "acme"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    providerConfigRef = {name = "aws-management", kind = "ProviderConfig"}
+                    region = "us-east-1"
+                    organization = {
+                        externalName = "o-abc123def4"
+                        managementPolicies = ["Observe"]
+                        awsServiceAccessPrincipals = ["ipam.amazonaws.com", "sso.amazonaws.com"]
+                    }
+                    organizationalUnits = [
+                        {path = "Infrastructure", externalName = "ou-ab12-infra001"}
+                        {path = "Workloads", externalName = "ou-ab12-work0001"}
+                    ]
+                    accounts = [
+                        {name = "network", email = "network@test.com", ou = "Infrastructure", externalName = "222222222222"}
+                        {name = "prod", email = "prod@test.com", ou = "Workloads", externalName = "333333333333"}
+                        {name = "legacy", email = "legacy@test.com", externalName = "444444444444"}
+                    ]
+                    delegatedAdministrators = [{servicePrincipal = "ipam.amazonaws.com", account = "network"}]
+                    identityCenter = {
+                        identityStoreId = "d-test123"
+                        instanceArn = "arn:aws:sso:::instance/ssoins-test"
+                        groups = [{
+                            name = "admins"
+                            externalName = "94482488-3041-7026-18f3-be45837cd0e4"
+                            forProvider = {description = "Synced from Okta"}
+                        }]
+                        permissionSets = [{
+                            name = "Admin"
+                            description = ""
+                            externalName = "arn:aws:sso:::permissionSet/ssoins-test/ps-1,arn:aws:sso:::instance/ssoins-test"
+                            forProvider = {tags = {CostCenter = "1234"}}
+                            assignments = [
+                                {accountId = "legacy", principal = {type = "GROUP", name = "admins"}}
+                                {accountId = "network", principal = {type = "GROUP", id = "44b8f4e8-20a1-7095-6b7c-8d9e0f1a2b3c"}}
+                            ]
+                        }]
+                    }
+                    ipam = {
+                        externalName = "ipam-0abc123def4567890"
+                        providerConfigRef = {name = "network", kind = "ProviderConfig"}
+                        operatingRegions = ["us-east-1"]
+                        forProvider = {description = "", tags = {Name = "acme"}}
+                        scopes = [{
+                            name = "lab"
+                            externalName = "ipam-scope-0abc123def4567890"
+                            forProvider = {description = "Lab", tags = {}}
+                        }]
+                        pools.ipv4 = [
+                            {name = "global", externalName = "ipam-pool-0aaa111bbb222ccc3", cidr = "10.0.0.0/8"}
+                            {name = "lab", scopeRef = "lab", externalName = "ipam-pool-0ddd444eee555fff6", cidr = "10.0.0.0/16"}
+                        ]
+                    }
+                    ramShares = [{
+                        name = "ipam-pools"
+                        externalName = "arn:aws:ram:us-east-1:222222222222:resource-share/7ab73972-b505-7e2a-911a-1b0e6a4c5d3f"
+                        shareName = "ipam pools"
+                        providerConfigRef = {name = "network", kind = "ProviderConfig"}
+                        forProvider = {tags = {Owner = "network"}}
+                        resources = [{name = "global", ipamPoolRef = "global"}]
+                        principals = [
+                            {name = "legacy", type = "account", accountRef = "legacy"}
+                            {name = "workloads", type = "organizationalUnit", ouRef = "Workloads"}
+                        ]
+                    }]
+                }
+            }
+            observedResources = [
+                _organization("acme", [
+                    {name = "network", id = "222222222222", ready = True}
+                    {name = "prod", id = "333333333333", ready = True}
+                    {name = "legacy", id = "444444444444", ready = True}
+                ], {organizationalUnits = {Infrastructure = "ou-ab12-infra001", Workloads = "ou-ab12-work0001"}})
+                _ipam("acme-ipam", "222222222222")
+            ]
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "acme"
+                    spec = {
+                        managementPolicies = ["Observe"]
+                        externalName = "o-abc123def4"
+                        providerConfigRef = {name = "aws-management", kind = "ProviderConfig"}
+                        organization = {
+                            managementPolicies = ["Observe"]
+                            awsServiceAccessPrincipals = ["ipam.amazonaws.com", "sso.amazonaws.com"]
+                        }
+                        organizationalUnits = [
+                            {
+                                path = "Infrastructure"
+                                externalName = "ou-ab12-infra001"
+                                accounts = [{name = "network", email = "network@test.com", externalName = "222222222222"}]
+                            }
+                            {
+                                path = "Workloads"
+                                externalName = "ou-ab12-work0001"
+                                accounts = [{name = "prod", email = "prod@test.com", externalName = "333333333333"}]
+                            }
+                        ]
+                        accounts = [{name = "legacy", email = "legacy@test.com", externalName = "444444444444"}]
+                        delegatedAdministrators = [{servicePrincipal = "ipam.amazonaws.com", accountRef.name = "network"}]
+                    }
+                }
+                {
+                    apiVersion = _child
+                    kind = "IdentityCenter"
+                    metadata.name = "acme-identity-center"
+                    spec = {
+                        managementPolicies = ["Observe"]
+                        providerConfigRef = {name = "aws-management", kind = "ProviderConfig"}
+                        groups = [{
+                            name = "admins"
+                            externalName = "94482488-3041-7026-18f3-be45837cd0e4"
+                            forProvider = {description = "Synced from Okta"}
+                        }]
+                        permissionSets = [{
+                            name = "Admin"
+                            description = ""
+                            externalName = "arn:aws:sso:::permissionSet/ssoins-test/ps-1,arn:aws:sso:::instance/ssoins-test"
+                            forProvider = {tags = {CostCenter = "1234"}}
+                            "(length(keys(forProvider.tags)))" = 1
+                            "(contains(keys(@), 'tags'))" = False
+                            assignments = [
+                                {accountId = "444444444444", principal = {type = "GROUP", name = "admins"}}
+                                {accountId = "222222222222", principal = {type = "GROUP", id = "44b8f4e8-20a1-7095-6b7c-8d9e0f1a2b3c"}}
+                            ]
+                            "(contains(keys(@), 'assignToAccounts'))" = False
+                        }]
+                    }
+                }
+                {
+                    apiVersion = _child
+                    kind = "IPAM"
+                    metadata.name = "acme-ipam"
+                    spec = {
+                        managementPolicies = ["Observe"]
+                        externalName = "ipam-0abc123def4567890"
+                        providerConfigRef = {name = "network", kind = "ProviderConfig"}
+                        forProvider = {description = "", tags = {Name = "acme"}}
+                        scopes = [{
+                            name = "lab"
+                            externalName = "ipam-scope-0abc123def4567890"
+                            forProvider = {description = "Lab"}
+                            "(length(keys(forProvider.tags)))" = 0
+                        }]
+                        pools.ipv4 = [
+                            {name = "global", externalName = "ipam-pool-0aaa111bbb222ccc3", cidr = "10.0.0.0/8"}
+                            {name = "lab", scopeRef = "lab", externalName = "ipam-pool-0ddd444eee555fff6", cidr = "10.0.0.0/16"}
+                        ]
+                    }
+                }
+                {
+                    apiVersion = _child
+                    kind = "RAMShare"
+                    metadata.name = "acme-ipam-pools"
+                    spec = {
+                        managementPolicies = ["Observe"]
+                        externalName = "arn:aws:ram:us-east-1:222222222222:resource-share/7ab73972-b505-7e2a-911a-1b0e6a4c5d3f"
+                        name = "ipam pools"
+                        providerConfigRef = {name = "network", kind = "ProviderConfig"}
+                        forProvider = {tags = {Owner = "network"}}
+                        resources = [{
+                            name = "global"
+                            arn = "arn:aws:ec2::222222222222:ipam-pool/ipam-pool-0aaa111bbb222ccc3"
+                        }]
+                        principals = [
+                            {name = "legacy", type = "account", id = "444444444444"}
+                            {
+                                name = "workloads"
+                                type = "organizationalUnit"
+                                arn = "arn:aws:organizations::111111111111:ou/o-abc123def4/ou-ab12-work0001"
+                            }
+                        ]
+                    }
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "acme-pc-legacy"
+                    spec = {
+                        managementPolicies = ["*"]
+                        forProvider.manifest = {
+                            kind = "ProviderConfig"
+                            metadata.name = "legacy"
+                            spec.assumeRoleChain = [
+                                {roleARN = "arn:aws:iam::444444444444:role/OrganizationAccountAccessRole"}
+                            ]
+                        }
+                    }
+                }
+                {
+                    apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                    kind = "Foundation"
+                    metadata.name = "acme"
+                    status.accounts = [
+                        {name = "network", id = "222222222222", ready = True, providerConfigName = "network"}
+                        {name = "prod", id = "333333333333", ready = True, providerConfigName = "prod"}
+                        {name = "legacy", id = "444444444444", ready = True, providerConfigName = "legacy"}
+                    ]
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # Strings containing ": " render in every area
+    # =========================================================================
+    # Live values are free text. A ": " inside an unquoted YAML value breaks
+    # the whole render, so one such string per area is enough to pin it.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-colon-strings-render-in-every-area"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "colons"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    region = "us-east-1"
+                    tags = {Owner = "Team: Platform"}
+                    organizationalUnits = [{path = "Workloads"}]
+                    accounts = [
+                        {name = "prod", email = "prod@test.com", ou = "Workloads", tags = {Note = "Prod: payments"}}
+                        {name = "legacy", email = "legacy@test.com", tags = {Note = "Legacy: do not touch"}}
+                    ]
+                    identityCenter = {
+                        identityStoreId = "d-test123"
+                        instanceArn = "arn:aws:sso:::instance/ssoins-test"
+                        relayState = "https://example.com/start?x=a: b"
+                        groups = [{name = "Ops: On-Call", description = "Pager: yes"}]
+                        permissionSets = [{
+                            name = "Admin"
+                            description = "Break-glass: prod"
+                            assignments = [{accountId = "legacy", principal = {type = "GROUP", name = "Ops: On-Call"}}]
+                        }]
+                    }
+                    ipam = {
+                        forProvider = {description = "Acme: address plan"}
+                        scopes = [{name = "lab", description = "Lab: overlaps on purpose"}]
+                        pools.ipv4 = [{name = "global", cidr = "10.0.0.0/8", description = "All of Acme: 10/8"}]
+                    }
+                    networks = [{name = "legacy-vpc", account = "legacy", region = "us-east-1", tags = {Purpose = "Legacy: frozen"}}]
+                    ramShares = [{
+                        name = "pools"
+                        shareName = "Network: IPAM pools"
+                        tags = {Purpose = "Share: pools"}
+                        forProvider = {tags = {Owner = "Team: Network"}}
+                        resources = [{name = "global", ipamPoolRef = "global"}]
+                        principals = [{name = "legacy", type = "account", accountRef = "legacy"}]
+                    }]
+                }
+            }
+            observedResources = [
+                _organization("colons", [
+                    {name = "prod", id = "333333333333", ready = True}
+                    {name = "legacy", id = "444444444444", ready = True}
+                ], {})
+                _ipam("colons-ipam", "444444444444")
+            ]
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "colons"
+                    spec.tags.Owner = "Team: Platform"
+                    spec.organizationalUnits = [{
+                        path = "Workloads"
+                        accounts = [{name = "prod", tags = {Note = "Prod: payments"}}]
+                    }]
+                    spec.accounts = [{name = "legacy", tags = {Note = "Legacy: do not touch"}}]
+                }
+                {
+                    apiVersion = _child
+                    kind = "IdentityCenter"
+                    metadata.name = "colons-identity-center"
+                    spec.identityCenter.relayState = "https://example.com/start?x=a: b"
+                    spec.groups = [{name = "Ops: On-Call", description = "Pager: yes"}]
+                    spec.permissionSets = [{
+                        name = "Admin"
+                        description = "Break-glass: prod"
+                        assignments = [{accountId = "444444444444", principal = {type = "GROUP", name = "Ops: On-Call"}}]
+                    }]
+                }
+                {
+                    apiVersion = _child
+                    kind = "IPAM"
+                    metadata.name = "colons-ipam"
+                    spec.forProvider = {description = "Acme: address plan"}
+                    spec.scopes = [{name = "lab", description = "Lab: overlaps on purpose"}]
+                    spec.pools.ipv4 = [{name = "global", description = "All of Acme: 10/8"}]
+                }
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "colons-legacy-vpc"
+                    spec.tags = {Owner = "Team: Platform", Purpose = "Legacy: frozen"}
+                }
+                {
+                    apiVersion = _child
+                    kind = "RAMShare"
+                    metadata.name = "colons-pools"
+                    spec.name = "Network: IPAM pools"
+                    spec.tags = {Owner = "Team: Platform", Purpose = "Share: pools"}
+                    spec.forProvider = {tags = {Owner = "Team: Network"}}
+                }
+                {
+                    apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                    kind = "Foundation"
+                    metadata.name = "colons"
+                    status.identityCenter.groups = [{name = "Ops: On-Call"}]
                 }
             ]
         }
