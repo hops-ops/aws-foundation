@@ -352,6 +352,136 @@ _items = [
     },
 
     # =========================================================================
+    # Configuration Mapping: Root-level accounts (no `ou`)
+    # =========================================================================
+    # An account with no `ou` is passed to the Organization XRD's top-level
+    # `accounts` (placed directly under the organization root), not under an OU.
+    # An empty `ou` is the same as no `ou`.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-root-level-account-passed-to-organization"
+        spec = {
+            compositionPath = "apis/foundations/composition.yaml"
+            xrdPath = "apis/foundations/definition.yaml"
+            timeoutSeconds = 120
+            validate = True
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "test-root"
+                spec = {
+                    managementPolicies = ["*"]
+                    region = "us-east-1"
+                    organization = {externalName = "o-test123"}
+                    organizationalUnits = [{path = "Teams"}]
+                    accounts = [
+                        {
+                            name = "legacy"
+                            email = "legacy@test.com"
+                            externalName = "222222222222"
+                            managementPolicies = ["Observe"]
+                            tags = {env = "legacy"}
+                        }
+                        {name = "empty-ou", email = "empty-ou@test.com", ou = ""}
+                        {name = "team-alpha", email = "alpha@test.com", ou = "Teams"}
+                    ]
+                    delegatedAdministrators = [
+                        {servicePrincipal = "ipam.amazonaws.com", account = "legacy"}
+                    ]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                    kind = "Organization"
+                    metadata.name = "test-root"
+                    spec = {
+                        accounts = [
+                            {
+                                name = "legacy"
+                                email = "legacy@test.com"
+                                externalName = "222222222222"
+                                managementPolicies = ["Observe"]
+                                tags = {env = "legacy"}
+                            }
+                            {name = "empty-ou", email = "empty-ou@test.com"}
+                        ]
+                        organizationalUnits = [
+                            {
+                                path = "Teams"
+                                accounts = [{name = "team-alpha", email = "alpha@test.com"}]
+                            }
+                        ]
+                        delegatedAdministrators = [
+                            {servicePrincipal = "ipam.amazonaws.com", accountRef.name = "legacy"}
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+
+    # A root-level account gets its member ProviderConfig once the Organization
+    # reports it ready, exactly like an account in an OU
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-root-level-account-providerconfig"
+        spec = {
+            compositionPath = "apis/foundations/composition.yaml"
+            xrdPath = "apis/foundations/definition.yaml"
+            timeoutSeconds = 120
+            validate = False  # Uses Kubernetes Object which may not validate
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "test-root-pc"
+                spec = {
+                    managementPolicies = ["*"]
+                    region = "us-east-1"
+                    accounts = [
+                        {
+                            name = "legacy"
+                            email = "legacy@test.com"
+                            externalName = "222222222222"
+                            managementPolicies = ["Observe"]
+                        }
+                    ]
+                }
+            }
+            observedResources = [
+                {
+                    apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                    kind = "Organization"
+                    metadata = {
+                        name = "test-root-pc"
+                        annotations = {"crossplane.io/composition-resource-name" = "organization"}
+                    }
+                    status = {
+                        conditions = [{type = "Ready", status = "True"}]
+                        rootId = "r-root"
+                        accounts = [{name = "legacy", id = "222222222222", ready = True}]
+                    }
+                }
+            ]
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "test-root-pc-pc-legacy"
+                    spec.forProvider.manifest = {
+                        apiVersion = "aws.m.upbound.io/v1beta1"
+                        kind = "ProviderConfig"
+                        metadata.name = "legacy"
+                        spec.assumeRoleChain = [
+                            {roleARN = "arn:aws:iam::222222222222:role/OrganizationAccountAccessRole"}
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+
+    # =========================================================================
     # Edge Case: Networks don't render until IPAM pools are resolved
     # =========================================================================
     # Networks with poolRef wait for IPAM status to provide pool IDs

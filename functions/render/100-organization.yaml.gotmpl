@@ -3,7 +3,8 @@
 #
 # Organization XRD
 # =================
-# Creates the aws-organization XRD with OUs, accounts, and delegated admins.
+# Creates the aws-organization XRD with OUs, accounts (in OUs or directly under
+# the organization root), and delegated admins.
 
 {{- if $state.foundation.organization.render }}
 {{- $org := $state.foundation.organization }}
@@ -58,6 +59,24 @@ spec:
             {{- toYaml $account.tags | nindent 12 }}
           {{- end }}
         {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+  {{- /* Accounts with no ou: placed directly under the organization root */}}
+  {{- if gt (len $org.rootAccounts) 0 }}
+  accounts:
+    {{- range $account := $org.rootAccounts }}
+    - name: {{ $account.name }}
+      email: {{ $account.email }}
+      {{- if $account.externalName }}
+      externalName: {{ $account.externalName | quote }}
+      {{- end }}
+      {{- if $account.managementPolicies }}
+      managementPolicies: {{ toJson $account.managementPolicies }}
+      {{- end }}
+      {{- if $account.tags }}
+      tags:
+        {{- toYaml $account.tags | nindent 8 }}
       {{- end }}
     {{- end }}
   {{- end }}

@@ -16,6 +16,7 @@ Foundation is a unified API that composes four specialized XRDs:
 **Why one resource?**
 - Account names are referenced everywhere and automatically resolved to AWS account IDs
 - Each account gets a ProviderConfig for cross-account access via `OrganizationAccountAccessRole`
+- An account with no `ou` is placed directly under the organization root; it is resolved by name everywhere exactly like an account in an OU
 - IPAM pool names are resolved to pool IDs for network CIDR allocation
 - Networks automatically target the correct account via their ProviderConfig
 - Single source of truth for your entire AWS foundation
@@ -856,6 +857,16 @@ spec:
 
       nat:
         enabled: false  # Import doesn't manage NAT
+```
+
+**Accounts directly under the organization root.** An existing account that was never moved into an OU is declared in `accounts` without an `ou`. Its parent is the organization root, and it gets a ProviderConfig and is resolved by name like any other account. The ProviderConfig assumes `OrganizationAccountAccessRole`: an account that joined the organization by invitation only has that role if you created it.
+
+```yaml
+accounts:
+  - name: acme-legacy
+    email: aws-legacy@acme.example.com
+    externalName: "333333333333"
+    managementPolicies: ["Observe"]  # Read it; never modify, move, or close it
 ```
 
 ## Using Account ProviderConfigs
