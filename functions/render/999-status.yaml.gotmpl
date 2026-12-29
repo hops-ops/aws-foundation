@@ -49,14 +49,14 @@ status:
     {{- if gt (len $s.identityCenter.groups) 0 }}
     groups:
       {{- range $group := $s.identityCenter.groups }}
-      - name: {{ $group.name }}
+      - name: {{ $group.name | toJson }}
         id: {{ $group.id }}
       {{- end }}
     {{- end }}
     {{- if gt (len $s.identityCenter.permissionSets) 0 }}
     permissionSets:
       {{- range $ps := $s.identityCenter.permissionSets }}
-      - name: {{ $ps.name }}
+      - name: {{ $ps.name | toJson }}
         arn: {{ $ps.arn }}
       {{- end }}
     {{- end }}
