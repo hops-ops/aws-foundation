@@ -23,7 +23,7 @@ status:
   {{- if gt (len $s.organizationalUnits) 0 }}
   organizationalUnits:
     {{- range $path, $id := $s.organizationalUnits }}
-    {{ $path }}: {{ $id }}
+    {{ $path | toJson }}: {{ $id | toJson }}
     {{- end }}
   {{- end }}
 
@@ -31,11 +31,11 @@ status:
   {{- if gt (len $s.accounts) 0 }}
   accounts:
     {{- range $account := $s.accounts }}
-    - name: {{ $account.name }}
-      id: {{ $account.id }}
+    - name: {{ $account.name | toJson }}
+      id: {{ $account.id | toJson }}
       ready: {{ $account.ready }}
       {{- if $account.providerConfigName }}
-      providerConfigName: {{ $account.providerConfigName }}
+      providerConfigName: {{ $account.providerConfigName | toJson }}
       {{- end }}
     {{- end }}
   {{- end }}
@@ -74,7 +74,7 @@ status:
     {{- if gt (len $s.ipam.pools) 0 }}
     pools:
       {{- range $pool := $s.ipam.pools }}
-      - name: {{ $pool.name }}
+      - name: {{ $pool.name | toJson }}
         type: {{ $pool.type }}
         id: {{ $pool.id }}
         arn: {{ $pool.arn }}
@@ -87,8 +87,8 @@ status:
   {{- if gt (len $s.networks) 0 }}
   networks:
     {{- range $network := $s.networks }}
-    - name: {{ $network.name }}
-      account: {{ $network.account }}
+    - name: {{ $network.name | toJson }}
+      account: {{ $network.account | toJson }}
       region: {{ $network.region }}
       ready: {{ $network.ready }}
       vpcId: {{ $network.vpcId }}
@@ -112,7 +112,7 @@ status:
   {{- if gt (len $s.ramShares) 0 }}
   ramShares:
     {{- range $share := $s.ramShares }}
-    - name: {{ $share.name }}
+    - name: {{ $share.name | toJson }}
       ready: {{ $share.ready }}
       shareArn: {{ $share.shareArn }}
       shareId: {{ $share.shareId }}

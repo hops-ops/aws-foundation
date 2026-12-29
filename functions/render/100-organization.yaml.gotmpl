@@ -22,8 +22,8 @@ spec:
   externalName: {{ $org.externalName | quote }}
   {{- end }}
   providerConfigRef:
-    name: {{ $state.foundation.providerConfig.name }}
-    kind: {{ $state.foundation.providerConfig.kind }}
+    name: {{ $state.foundation.providerConfig.name | toJson }}
+    kind: {{ $state.foundation.providerConfig.kind | toJson }}
   labels: {{ $state.foundation.labels | toJson }}
   tags:
     {{- toYaml $state.foundation.tags | nindent 4 }}
@@ -35,7 +35,7 @@ spec:
   {{- if gt (len $org.ousWithAccounts) 0 }}
   organizationalUnits:
     {{- range $ou := $org.ousWithAccounts }}
-    - path: {{ $ou.path }}
+    - path: {{ $ou.path | toJson }}
       {{- if $ou.externalName }}
       externalName: {{ $ou.externalName | quote }}
       {{- end }}
@@ -46,7 +46,7 @@ spec:
       {{- if gt (len $ouAccounts) 0 }}
       accounts:
         {{- range $account := $ouAccounts }}
-        - name: {{ $account.name }}
+        - name: {{ $account.name | toJson }}
           email: {{ $account.email }}
           {{- if $account.externalName }}
           externalName: {{ $account.externalName | quote }}
@@ -66,7 +66,7 @@ spec:
   {{- if gt (len $org.rootAccounts) 0 }}
   accounts:
     {{- range $account := $org.rootAccounts }}
-    - name: {{ $account.name }}
+    - name: {{ $account.name | toJson }}
       email: {{ $account.email }}
       {{- if $account.externalName }}
       externalName: {{ $account.externalName | quote }}
@@ -85,7 +85,7 @@ spec:
     {{- range $da := $eff.delegatedAdministrators }}
     - servicePrincipal: {{ $da.servicePrincipal }}
       accountRef:
-        name: {{ $da.account }}
+        name: {{ $da.account | toJson }}
     {{- end }}
   {{- end }}
 {{- end }}

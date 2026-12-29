@@ -24,8 +24,8 @@ metadata:
 spec:
   managementPolicies: {{ toJson $ipam.managementPolicies }}
   providerConfigRef:
-    name: {{ $ipam.providerConfig.name }}
-    kind: {{ $ipam.providerConfig.kind }}
+    name: {{ $ipam.providerConfig.name | toJson }}
+    kind: {{ $ipam.providerConfig.kind | toJson }}
   labels: {{ $state.foundation.labels | toJson }}
   {{- if $ipam.externalName }}
   externalName: {{ $ipam.externalName }}

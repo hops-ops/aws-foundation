@@ -20,8 +20,8 @@ metadata:
 spec:
   managementPolicies: {{ toJson $share.managementPolicies }}
   providerConfigRef:
-    name: {{ $share.providerConfigRef.name }}
-    kind: {{ $share.providerConfigRef.kind | default "ProviderConfig" }}
+    name: {{ $share.providerConfigRef.name | toJson }}
+    kind: {{ $share.providerConfigRef.kind | default "ProviderConfig" | toJson }}
   region: {{ $share.region }}
   name: {{ $share.shareName | toJson }}
   {{- if $share.externalName }}
@@ -41,7 +41,7 @@ spec:
   {{- if gt (len $share.resources) 0 }}
   resources:
     {{- range $resource := $share.resources }}
-    - name: {{ $resource.name }}
+    - name: {{ $resource.name | toJson }}
       arn: {{ $resource.arn }}
     {{- end }}
   {{- end }}
@@ -50,7 +50,7 @@ spec:
   {{- if gt (len $share.principals) 0 }}
   principals:
     {{- range $principal := $share.principals }}
-    - name: {{ $principal.name }}
+    - name: {{ $principal.name | toJson }}
       type: {{ $principal.type }}
       {{- if eq $principal.type "account" }}
       id: "{{ $principal.id }}"
