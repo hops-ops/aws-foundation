@@ -61,9 +61,10 @@ metadata:
 spec:
   managementPolicies: ["*"]
 
-  aws:
-    providerConfig: default
-    region: us-east-1
+  providerConfigRef:
+    name: default
+    kind: ProviderConfig
+  region: us-east-1
 
   # SSO access - get identityStoreId and instanceArn from AWS SSO console
   identityCenter:
@@ -269,9 +270,10 @@ metadata:
 spec:
   managementPolicies: ["*"]
 
-  aws:
-    providerConfig: management-account
-    region: us-east-1
+  providerConfigRef:
+    name: management-account
+    kind: ProviderConfig
+  region: us-east-1
 
   tags:
     organization: acme
@@ -460,9 +462,10 @@ metadata:
 spec:
   managementPolicies: ["*"]
 
-  aws:
-    providerConfig: management-account
-    region: us-east-1
+  providerConfigRef:
+    name: management-account
+    kind: ProviderConfig
+  region: us-east-1
 
   tags:
     organization: acme
@@ -717,12 +720,13 @@ status:
 
 ### Stage 5: Import Existing Resources
 
-Already have an AWS Organization, Identity Center, IPAM, or VPCs? Import them to bring existing infrastructure under GitOps management.
+Already have an AWS Organization, Identity Center, IPAM, RAM shares, or VPCs? A Foundation can adopt them as they are. `hops scan` reads an AWS organization and writes this Foundation for you; [`examples/foundations/scan-import.yaml`](examples/foundations/scan-import.yaml) shows the shape it writes.
 
-**Why import?**
-- Preserve existing configurations - no disruption to running workloads
-- Gradual adoption - import what you have, extend with new resources
-- AWS allows only one Organization per account - you must import it
+**How importing works**
+- `externalName` is the ID (or ARN) of the resource that already exists. It is adopted, not created.
+- `managementPolicies` say what Crossplane may do. `["Observe"]` reads AWS and changes nothing. `["Create", "Observe", "Update", "LateInitialize"]` manages a resource but never deletes it. Set it for the whole Foundation, or on one organization, OU, account, group, permission set, pool, share, or network.
+- `forProvider` carries a value exactly as it is in AWS (a description, the whole tag set) in place of what the packages would write, so taking over management later changes nothing.
+- The Foundation still creates a ProviderConfig per account. They live in the control plane, not in AWS, in `memberAccountsProviderConfigs.namespace` (default `default`): use the Foundation's namespace, so that an IPAM, RAM share, or network that names an account finds it.
 
 ```yaml
 apiVersion: aws.hops.ops.com.ai/v1alpha1
@@ -731,177 +735,103 @@ metadata:
   name: acme
   namespace: default
 spec:
-  # Observe and update, but don't delete if this resource is removed
-  managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
+  managementPolicies: ["Observe"]  # Read everything, change nothing
 
-  aws:
-    providerConfig: management-account
-    region: us-east-1
+  providerConfigRef:
+    name: management-account
+    kind: ProviderConfig
+  region: us-east-1
 
-  # Import existing Organization
-  # Get ID from: aws organizations describe-organization
+  # aws organizations describe-organization
   organization:
     externalName: o-abc123xyz
-    awsServiceAccessPrincipals:
-      - iam.amazonaws.com
-      - sso.amazonaws.com
-      - account.amazonaws.com
 
-  # Import existing OUs and accounts
+  # OU paths hold letters, digits, and hyphens only
   organizationalUnits:
-    - path: Security
-      externalName: ou-abc1-security  # Import existing OU
-      accounts:
-        - name: acme-security
-          email: aws-security@acme.example.com
-          externalName: "111111111111"  # Import existing account
-          managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
+    - path: Workloads
+      externalName: ou-abc1-workloads
 
-    - path: Workloads/Prod
-      externalName: ou-abc1-prod
-      accounts:
-        - name: acme-prod
-          email: aws-prod@acme.example.com
-          externalName: "222222222222"
-          managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
+  accounts:
+    - name: acme-prod
+      email: aws-prod@acme.example.com
+      ou: Workloads              # Must be a path in organizationalUnits
+      externalName: "222222222222"
+    # No ou: the account sits directly under the organization root
+    - name: acme-legacy
+      email: aws-legacy@acme.example.com
+      externalName: "333333333333"
 
+  # Groups, users, and permission sets are passed to IdentityCenter as given
   identityCenter:
-    region: us-east-1
     identityStoreId: d-1234567890
     instanceArn: arn:aws:sso:::instance/ssoins-abcdef
-
-    # Import existing groups
     groups:
       - name: Administrators
         externalName: d1fb9590-0091-7072-55a4-dd0778f5d5cb
-        managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
-
-    # Import existing permission sets
     permissionSets:
       - name: AdministratorAccess
         # Format: PERMISSION_SET_ARN,INSTANCE_ARN
         externalName: arn:aws:sso:::permissionSet/ssoins-abcdef/ps-12345,arn:aws:sso:::instance/ssoins-abcdef
-        managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
+        description: ""          # It has none in AWS
         managedPolicies:
           - arn:aws:iam::aws:policy/AdministratorAccess
+        forProvider:
+          tags:                  # Exactly the tags it has
+            CostCenter: "1234"
+        # One entry per assignment. accountId is an account name or an account ID
+        assignments:
+          - accountId: acme-legacy
+            principal: {type: GROUP, name: Administrators}
+          - accountId: acme-prod
+            principal: {type: GROUP, id: 44b8f4e8-20a1-7095-6b7c-8d9e0f1a2b3c}  # A group not in this spec
 
-  # Import existing IPAM
   ipam:
     externalName: ipam-0123456789abcdef0
-    region: us-east-1
+    # The account that hosts the IPAM. Omit for the management account
+    providerConfigRef:
+      name: acme-prod
     operatingRegions: [us-east-1]
-
-    # Custom scopes (the two default scopes need no entry)
+    # Custom scopes only: the two default scopes need no entry
     scopes:
-      - name: team-a
+      - name: lab
         externalName: ipam-scope-0123456789abcdef0
-
     pools:
       ipv4:
         - name: ipv4
           cidr: 10.0.0.0/8
           externalName: ipam-pool-0123456789abcdef0
-          # Format: cidr_pool-id
-          cidrExternalName: 10.0.0.0/8_ipam-pool-0123456789abcdef0
-          managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
-      ipv6:
-        gua:
-          - name: ipv6-public
-            cidr: "2600:1f26:47:c000::/52"   # state the CIDR the pool already has
-            externalName: ipam-pool-0fedcba9876543210
-            cidrExternalName: "2600:1f26:47:c000::/52_ipam-pool-0fedcba9876543210"
-            managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
+          cidrExternalName: 10.0.0.0/8_ipam-pool-0123456789abcdef0  # Format: cidr_pool-id
+        - name: lab
+          scopeRef: lab          # A pool in the custom scope
+          cidr: 10.0.0.0/16
+          externalName: ipam-pool-0fedcba9876543210
+          cidrExternalName: 10.0.0.0/16_ipam-pool-0fedcba9876543210
 
-  # Import existing RAM shares
-  # Get ARNs from: aws ram get-resource-shares --resource-owner SELF
+  # aws ram get-resource-shares --resource-owner SELF
   ramShares:
     - name: ipam-pools
-      externalName: arn:aws:ram:us-east-1:111111111111:resource-share/7ab73972-b505-7e2a-911a-1b0e6a4c5d3f
-      shareName: "Network: shared IPAM pools"   # the share's name in AWS
-      managementPolicies: ["Observe"]
+      externalName: arn:aws:ram:us-east-1:222222222222:resource-share/7ab73972-b505-7e2a-911a-1b0e6a4c5d3f
+      shareName: "Network: shared IPAM pools"  # The share's name in AWS
+      providerConfigRef:
+        name: acme-prod          # The account that owns the share
       forProvider:
-        tags:                # replaces the default tags with the live ones
+        tags:
           Owner: network-team
       # Associations need no external name: list what the share already has
       resources:
         - name: ipv4
           ipamPoolRef: ipv4
       principals:
-        - name: prod
+        - name: legacy
           type: account
-          accountRef: acme-prod
-
-  # Import existing VPCs
-  # Get IDs: aws ec2 describe-vpcs, describe-subnets, describe-route-tables
-  networks:
-    - name: production
-      account: acme-prod
-      region: us-east-1
-      managementPolicies: ["Observe"]  # Observe-only at network level
-
-      # Direct pool ID (use when pool is external to Foundation)
-      ipam:
-        ipv4:
-          poolId: ipam-pool-abc123     # Direct ID, not poolRef
-          netmaskLength: 16
-
-      # Import VPC by ID
-      vpc:
-        externalName: vpc-0123456789abcdef0
-        managementPolicies: ["Observe"]
-
-      # Import Internet Gateway
-      internetGateway:
-        externalName: igw-0123456789abcdef0
-        managementPolicies: ["Observe"]
-
-      # Import subnets by name → ID mapping
-      subnetLayout:
-        availabilityZones: [a, b, c]
-        public:
-          enabled: true
-          netmaskLength: 24
-        private:
-          enabled: true
-          netmaskLength: 20
-        externalNames:
-          public-a: subnet-pub-a-123
-          public-b: subnet-pub-b-456
-          public-c: subnet-pub-c-789
-          private-a: subnet-priv-a-123
-          private-b: subnet-priv-b-456
-          private-c: subnet-priv-c-789
-        managementPolicies: ["Observe"]
-
-      # Import route tables
-      routeTables:
-        externalNames:
-          public: rtb-pub-123
-          private-a: rtb-priv-a-123
-          private-b: rtb-priv-b-456
-          private-c: rtb-priv-c-789
-        associationExternalNames:
-          public-a: rtbassoc-pub-a-123
-          public-b: rtbassoc-pub-b-456
-          public-c: rtbassoc-pub-c-789
-          private-a: rtbassoc-priv-a-123
-          private-b: rtbassoc-priv-b-456
-          private-c: rtbassoc-priv-c-789
-        managementPolicies: ["Observe"]
-
-      nat:
-        enabled: false  # Import doesn't manage NAT
+          accountRef: acme-legacy
 ```
 
-**Accounts directly under the organization root.** An existing account that was never moved into an OU is declared in `accounts` without an `ou`. Its parent is the organization root, and it gets a ProviderConfig and is resolved by name like any other account. The ProviderConfig assumes `OrganizationAccountAccessRole`: an account that joined the organization by invitation only has that role if you created it.
+**Accounts directly under the organization root.** An existing account that was never moved into an OU is declared in `accounts` without an `ou`. It gets a ProviderConfig and is resolved by name like any other account: as an assignment target, a RAM share principal, or a network's `account`. The ProviderConfig assumes `OrganizationAccountAccessRole`: an account that joined the organization by invitation only has that role if you created it. An account whose `ou` is not a path in `organizationalUnits` is left out of the Organization.
 
-```yaml
-accounts:
-  - name: acme-legacy
-    email: aws-legacy@acme.example.com
-    externalName: "333333333333"
-    managementPolicies: ["Observe"]  # Read it; never modify, move, or close it
-```
+**An IPAM without pools** is only rendered with `ipam.enabled: true`.
+
+**VPCs.** A network imports its VPC, subnets, route tables, and gateways by `externalName`: see [`examples/foundations/import-existing.yaml`](examples/foundations/import-existing.yaml), which also shows keeping an imported resource under management without ever deleting it.
 
 ## Using Account ProviderConfigs
 
