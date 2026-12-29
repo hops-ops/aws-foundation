@@ -127,6 +127,7 @@
         "managementPolicies" ($ipam.managementPolicies | default ($spec.managementPolicies | default (list "*")))
         "externalName" ($ipam.externalName | default "")
         "forProvider" ($ipam.forProvider | default dict)
+        "scopes" ($ipam.scopes | default list)
         "pools" $ipamPools
       )
 

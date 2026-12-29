@@ -822,6 +822,205 @@ _items = [
             ]
         }
     }
+
+    # =========================================================================
+    # IPAM: custom scopes are passed to the IPAM
+    # =========================================================================
+    # When ipam.scopes are defined, the IPAM XR receives them unchanged, so a
+    # pool's scopeRef resolves to the custom scope instead of silently falling
+    # back to the default private scope.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-ipam-custom-scopes-passed-through"
+        spec = {
+            compositionPath = "apis/foundations/composition.yaml"
+            xrdPath = "apis/foundations/definition.yaml"
+            timeoutSeconds = 120
+            validate = True
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "test-scopes"
+                spec = {
+                    managementPolicies = ["*"]
+                    region = "us-east-1"
+                    ipam = {
+                        managementPolicies = ["Observe"]
+                        externalName = "ipam-0123456789abcdef0"
+                        scopes = [{
+                            name = "team-a"
+                            externalName = "ipam-scope-0123456789abcdef0"
+                            description = "Team A: isolated scope"
+                            tags = {team = "a"}
+                        }]
+                        pools.ipv4 = [{
+                            name = "team-a-pool"
+                            cidr = "10.0.0.0/8"
+                            scopeRef = "team-a"
+                        }]
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                    kind = "IPAM"
+                    metadata.name = "test-scopes-ipam"
+                    spec = {
+                        managementPolicies = ["Observe"]
+                        externalName = "ipam-0123456789abcdef0"
+                        scopes = [{
+                            name = "team-a"
+                            externalName = "ipam-scope-0123456789abcdef0"
+                            description = "Team A: isolated scope"
+                            tags = {team = "a"}
+                        }]
+                        pools.ipv4 = [{
+                            name = "team-a-pool"
+                            cidr = "10.0.0.0/8"
+                            scopeRef = "team-a"
+                        }]
+                    }
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # IPAM: providerConfigRef override
+    # =========================================================================
+    # ipam.providerConfigRef (name and kind) is what the IPAM XR uses; the
+    # Foundation's own providerConfigRef is the default.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-ipam-provider-config-ref-override"
+        spec = {
+            compositionPath = "apis/foundations/composition.yaml"
+            xrdPath = "apis/foundations/definition.yaml"
+            timeoutSeconds = 120
+            validate = True
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "test-ipam-pc"
+                spec = {
+                    managementPolicies = ["*"]
+                    providerConfigRef = {name = "management", kind = "ProviderConfig"}
+                    region = "us-east-1"
+                    ipam = {
+                        providerConfigRef = {name = "network-admin", kind = "ClusterProviderConfig"}
+                        pools.ipv4 = [{name = "test-pool", cidr = "10.0.0.0/8"}]
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                    kind = "IPAM"
+                    metadata.name = "test-ipam-pc-ipam"
+                    spec.providerConfigRef = {name = "network-admin", kind = "ClusterProviderConfig"}
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # RAM Shares: default share name
+    # =========================================================================
+    # Without shareName the share is named <foundation>-<name>, as before.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-ramshare-default-name"
+        spec = {
+            compositionPath = "apis/foundations/composition.yaml"
+            xrdPath = "apis/foundations/definition.yaml"
+            timeoutSeconds = 120
+            validate = True
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "test-ram"
+                spec = {
+                    managementPolicies = ["*"]
+                    region = "us-east-1"
+                    ramShares = [{
+                        name = "pools"
+                        resources = [{name = "pool", arn = "arn:aws:ec2::123456789012:ipam-pool/ipam-pool-0abc"}]
+                        principals = [{name = "sandbox", type = "account", id = "999999999999"}]
+                    }]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                    kind = "RAMShare"
+                    metadata.name = "test-ram-pools"
+                    spec = {
+                        managementPolicies = ["*"]
+                        name = "test-ram-pools"
+                        "(contains(keys(@), 'externalName'))" = False
+                        "(contains(keys(@), 'forProvider'))" = False
+                    }
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # RAM Shares: import an existing share
+    # =========================================================================
+    # With externalName (the share ARN), shareName (its name in AWS),
+    # forProvider (its tags) and Observe-only policies, the RAMShare XR gets
+    # all four, so the share is observed and nothing about it would change.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-ramshare-import-existing"
+        spec = {
+            compositionPath = "apis/foundations/composition.yaml"
+            xrdPath = "apis/foundations/definition.yaml"
+            timeoutSeconds = 120
+            validate = True
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "test-ram-import"
+                spec = {
+                    managementPolicies = ["*"]
+                    region = "us-east-1"
+                    ramShares = [{
+                        name = "legacy-pools"
+                        managementPolicies = ["Observe"]
+                        externalName = "arn:aws:ram:us-east-1:123456789012:resource-share/7ab73972-b505-7e2a-911a-1b0e6a4c5d3f"
+                        shareName = "Network: shared IPAM pools"
+                        forProvider = {tags = {Owner = "network-team"}}
+                        resources = [{name = "pool", arn = "arn:aws:ec2::123456789012:ipam-pool/ipam-pool-0abc"}]
+                        principals = [
+                            {name = "org", type = "organization", arn = "arn:aws:organizations::123456789012:organization/o-abc123def4"}
+                            {name = "sandbox", type = "account", id = "999999999999"}
+                        ]
+                    }]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                    kind = "RAMShare"
+                    metadata.name = "test-ram-import-legacy-pools"
+                    spec = {
+                        managementPolicies = ["Observe"]
+                        externalName = "arn:aws:ram:us-east-1:123456789012:resource-share/7ab73972-b505-7e2a-911a-1b0e6a4c5d3f"
+                        name = "Network: shared IPAM pools"
+                        forProvider = {tags = {Owner = "network-team"}}
+                        resources = [{name = "pool", arn = "arn:aws:ec2::123456789012:ipam-pool/ipam-pool-0abc"}]
+                        principals = [
+                            {name = "org", type = "organization", arn = "arn:aws:organizations::123456789012:organization/o-abc123def4"}
+                            {name = "sandbox", type = "account", id = "999999999999"}
+                        ]
+                    }
+                }
+            ]
+        }
+    }
 ]
 
 items = _items

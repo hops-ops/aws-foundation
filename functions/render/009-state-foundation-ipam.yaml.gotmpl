@@ -20,6 +20,7 @@
   "managementPolicies" $ipamSpec.managementPolicies
   "externalName" $ipamSpec.externalName
   "forProvider" $ipamSpec.forProvider
+  "scopes" $ipamSpec.scopes
   "pools" $ipamSpec.pools
 }}
 {{- $state = set $state "foundation" (merge $state.foundation (dict "ipam" $ipam)) }}

@@ -334,9 +334,20 @@ spec:
                   enabled:
                     type: boolean
                     description: Enable IPAM. Defaults to true if pools are defined.
-                  providerConfig:
-                    type: string
-                    description: Override AWS provider config for IPAM.
+                  providerConfigRef:
+                    type: object
+                    description: |
+                      AWS provider config for the IPAM and its pools. Defaults to
+                      spec.providerConfigRef. Set it to the delegated IPAM administrator
+                      account's ProviderConfig to host the IPAM there.
+                    properties:
+                      name:
+                        type: string
+                        description: Provider config name. Defaults to spec.providerConfigRef.name.
+                      kind:
+                        type: string
+                        description: Provider config kind. Defaults to spec.providerConfigRef.kind.
+                        enum: [ProviderConfig, ClusterProviderConfig]
                   region:
                     type: string
                     description: AWS region hosting the IPAM instance.
@@ -367,6 +378,21 @@ spec:
                       - Update
                       - Delete
                       - LateInitialize
+                  scopes:
+                    type: array
+                    description: |
+                      Custom IPAM scopes. Structure matches IPAM XRD directly
+                      (name, externalName, description, tags, forProvider).
+                      Pools select one with scopeRef.
+                    items:
+                      type: object
+                      required:
+                      - name
+                      x-kubernetes-preserve-unknown-fields: true
+                      properties:
+                        name:
+                          type: string
+                          description: Scope name, referenced by pools via scopeRef.
                   pools:
                     type: object
                     description: |
@@ -632,6 +658,25 @@ spec:
                       type: string
                       description: |
                         Share name. Becomes the RAMShare metadata.name (prefixed with Foundation name).
+                    shareName:
+                      type: string
+                      description: |
+                        Name of the resource share in AWS. Defaults to
+                        <foundation name>-<name>. Set it to the existing name when
+                        importing a share.
+                    externalName:
+                      type: string
+                      description: |
+                        ARN of an existing RAM resource share to import
+                        (arn:aws:ram:<region>:<account-id>:resource-share/<id>).
+                        Leave empty to create a new share. Its resource and principal
+                        associations are adopted without external names.
+                    forProvider:
+                      type: object
+                      description: |
+                        Override any forProvider field on the ResourceShare. Keys here
+                        overwrite template defaults (tags replaces the whole tag set).
+                      x-kubernetes-preserve-unknown-fields: true
                     region:
                       type: string
                       description: AWS region for this RAM share. Defaults to spec.region.

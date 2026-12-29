@@ -141,6 +141,9 @@
   # Build processed RAM share entry
   {{- $processedShare := dict
     "name" $shareName
+    "shareName" ($share.shareName | default (printf "%s-%s" $eff.name $shareName))
+    "externalName" ($share.externalName | default "")
+    "forProvider" ($share.forProvider | default dict)
     "render" $shouldRender
     "region" $shareRegion
     "providerConfigRef" $providerConfigRef

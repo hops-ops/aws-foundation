@@ -566,7 +566,11 @@ spec:
         assignToAccounts: [acme-data]
 
   ipam:
-    delegatedAdminAccount: acme-platform
+    # Created with spec.providerConfigRef (the management account). To host the
+    # IPAM in the delegated administrator account instead, point it at that
+    # account's ProviderConfig:
+    #   providerConfigRef:
+    #     name: acme-platform
     region: us-east-1
     operatingRegions: [us-east-1]
 
@@ -784,18 +788,48 @@ spec:
   # Import existing IPAM
   ipam:
     externalName: ipam-0123456789abcdef0
-    homeRegion: us-east-1
+    region: us-east-1
     operatingRegions: [us-east-1]
 
+    # Custom scopes (the two default scopes need no entry)
+    scopes:
+      - name: team-a
+        externalName: ipam-scope-0123456789abcdef0
+
     pools:
-      - name: ipv4
-        addressFamily: ipv4
-        region: us-east-1
-        cidr: 10.0.0.0/8
-        externalName: ipam-pool-0123456789abcdef0
-        # Format: cidr_pool-id
-        cidrExternalName: 10.0.0.0/8_ipam-pool-0123456789abcdef0
-        managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
+      ipv4:
+        - name: ipv4
+          cidr: 10.0.0.0/8
+          externalName: ipam-pool-0123456789abcdef0
+          # Format: cidr_pool-id
+          cidrExternalName: 10.0.0.0/8_ipam-pool-0123456789abcdef0
+          managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
+      ipv6:
+        gua:
+          - name: ipv6-public
+            cidr: "2600:1f26:47:c000::/52"   # state the CIDR the pool already has
+            externalName: ipam-pool-0fedcba9876543210
+            cidrExternalName: "2600:1f26:47:c000::/52_ipam-pool-0fedcba9876543210"
+            managementPolicies: ["Create", "Observe", "Update", "LateInitialize"]
+
+  # Import existing RAM shares
+  # Get ARNs from: aws ram get-resource-shares --resource-owner SELF
+  ramShares:
+    - name: ipam-pools
+      externalName: arn:aws:ram:us-east-1:111111111111:resource-share/7ab73972-b505-7e2a-911a-1b0e6a4c5d3f
+      shareName: "Network: shared IPAM pools"   # the share's name in AWS
+      managementPolicies: ["Observe"]
+      forProvider:
+        tags:                # replaces the default tags with the live ones
+          Owner: network-team
+      # Associations need no external name: list what the share already has
+      resources:
+        - name: ipv4
+          ipamPoolRef: ipv4
+      principals:
+        - name: prod
+          type: account
+          accountRef: acme-prod
 
   # Import existing VPCs
   # Get IDs: aws ec2 describe-vpcs, describe-subnets, describe-route-tables
