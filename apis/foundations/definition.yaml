@@ -128,7 +128,8 @@ spec:
               accounts:
                 type: array
                 description: |
-                  AWS accounts to create. Each account is placed in an OU and can be
+                  AWS accounts to create or import. Each account is placed in an OU (set `ou`)
+                  or directly under the organization root (omit `ou`), and can be
                   referenced by name in permission sets and delegated administrators.
                 items:
                   type: object
@@ -149,7 +150,10 @@ spec:
                       type: string
                       description: |
                         OU path where account will be placed (e.g., Workloads/Prod).
-                        Must match a path in organizationalUnits.
+                        Must match a path in organizationalUnits; an account whose ou matches
+                        no declared path is not passed to the Organization at all.
+                        Omit (or leave empty) to place the account directly under the
+                        organization root, e.g. an existing account that was never moved into an OU.
 
               delegatedAdministrators:
                 type: array

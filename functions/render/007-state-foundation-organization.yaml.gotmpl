@@ -32,6 +32,15 @@
   {{- $ousWithAccounts = append $ousWithAccounts (merge $ou (dict "accounts" $ouAccounts)) }}
 {{- end }}
 
+# Accounts with no `ou` sit directly under the organization root.
+# (An account whose `ou` matches no declared OU is in neither list.)
+{{- $rootAccounts := list }}
+{{- range $account := $accounts }}
+  {{- if eq ($account.ou | default "") "" }}
+    {{- $rootAccounts = append $rootAccounts $account }}
+  {{- end }}
+{{- end }}
+
 # Build group lookup: name -> config
 {{- $groupsByName := dict }}
 {{- range ($eff.identityCenter.groups) }}
@@ -52,6 +61,7 @@
   "awsServiceAccessPrincipals" $eff.organization.awsServiceAccessPrincipals
   "accountsByName" $accountsByName
   "ousWithAccounts" $ousWithAccounts
+  "rootAccounts" $rootAccounts
   "groupsByName" $groupsByName
   "usersByName" $usersByName
 }}
