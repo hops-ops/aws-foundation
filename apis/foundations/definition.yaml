@@ -173,7 +173,12 @@ spec:
               # =============================================================================
               identityCenter:
                 type: object
-                description: AWS IAM Identity Center configuration. Passed to IdentityCenter XRD.
+                description: |
+                  AWS IAM Identity Center configuration. Passed to IdentityCenter XRD.
+                  groups, users and permissionSets are passed through as given: every
+                  field of the IdentityCenter XRD can be set on them (forProvider, tags,
+                  externalName, managementPolicies, permissionsBoundary, ...). Only
+                  account names are rewritten to account IDs.
                 x-kubernetes-preserve-unknown-fields: true
                 properties:
                   enabled:
@@ -185,15 +190,25 @@ spec:
                   identityStoreId:
                     type: string
                     description: Identity Store ID (required when enabled).
-                  providerConfig:
-                    type: string
-                    description: Override AWS provider config for Identity Center.
+                  providerConfigRef:
+                    type: object
+                    description: AWS provider config for Identity Center. Defaults to spec.providerConfigRef.
+                    properties:
+                      name:
+                        type: string
+                        description: Provider config name.
+                      kind:
+                        type: string
+                        description: Provider config kind. Defaults to the kind of spec.providerConfigRef.
                   instanceArn:
                     type: string
                     description: Existing Identity Center instance ARN.
                   sessionDuration:
                     type: string
                     description: Default session duration (ISO8601). Defaults to PT1H.
+                  relayState:
+                    type: string
+                    description: Default relay state for permission sets. Passed on when instanceArn is set.
                   groups:
                     type: array
                     description: Identity Store groups. Passed to IdentityCenter XRD.
@@ -268,6 +283,39 @@ spec:
                           description: Local user names to assign this permission set to.
                           items:
                             type: string
+                        assignments:
+                          type: array
+                          description: |
+                            Individual account assignments, for what assignToAccounts x
+                            assignToGroups/assignToUsers cannot express: assignments that
+                            are not a full grid, and assignments to a principal by ID (for
+                            example a group synced from an external identity provider).
+                          items:
+                            type: object
+                            required:
+                            - accountId
+                            x-kubernetes-preserve-unknown-fields: true
+                            properties:
+                              accountId:
+                                type: string
+                                description: |
+                                  Account ID, or an account name from spec.accounts[].name
+                                  (Foundation resolves it to the account ID).
+                              principal:
+                                type: object
+                                description: Set name for a group or user in this spec, or id for any other principal.
+                                properties:
+                                  type:
+                                    type: string
+                                    enum:
+                                    - USER
+                                    - GROUP
+                                  id:
+                                    type: string
+                                    description: Identity Store ID of the principal.
+                                  name:
+                                    type: string
+                                    description: Group name or username from this spec.
 
               # =============================================================================
               # IPAM - passed to aws-ipam XRD
