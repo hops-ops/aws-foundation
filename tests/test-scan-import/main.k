@@ -62,6 +62,125 @@ _ipam = lambda name: str, account: str -> any {
     }
 }
 
+# A network entry carrying every field an exact import states (the Network XRD's
+# forProvider pass-throughs, external names, explicit subnets, IPAM planning).
+_network_entry = {
+    name = "prod"
+    region = "us-east-2"
+    managementPolicies = ["Observe"]
+    tags = {Team = "payments"}
+    ipam = {
+        ipv4 = {poolId = "ipam-pool-0aaa111bbb222ccc3", netmaskLength = 16}
+        ipv6Gua = {enabled = True, poolId = "ipam-pool-0ddd444eee555fff6", netmaskLength = 56}
+        resourcePlanning = {
+            providerConfigRef = {name = "network", kind = "ProviderConfig"}
+            managementPolicies = ["Observe"]
+            ipv4 = {
+                enabled = True
+                scopeId = "ipam-scope-0aaa111bbb222ccc3"
+                externalName = "ipam-pool-0111aaa222bbb333c"
+                cidrExternalName = "10.20.0.0/16_ipam-pool-0111aaa222bbb333c"
+                forProvider = {tags = {}}
+            }
+            ipv6 = {
+                enabled = True
+                scopeId = "ipam-scope-0ddd444eee555fff6"
+                externalName = "ipam-pool-0444ddd555eee666f"
+                cidrExternalName = "2600:1f16:abc::/56_ipam-pool-0444ddd555eee666f"
+                publicIpSource = "amazon"
+                forProvider = {tags = {Name = "prod: v6"}}
+            }
+        }
+    }
+    vpc = {
+        externalName = "vpc-0123456789abcdef0"
+        forProvider = {instanceTenancy = "default", tags = {Name = "prod"}}
+    }
+    subnetLayout = {
+        managementPolicies = ["Observe"]
+        forProvider = {"private-a" = {tags = {}}}
+    }
+    subnets = [
+        {
+            name = "prod-public-a"
+            externalName = "subnet-0111111111111111a"
+            managementPolicies = ["Observe"]
+            cidr = "10.20.0.0/24"
+            availabilityZone = "a"
+            public = True
+            ipv6 = {amazonProvidedCidr = "2600:1f16:abc::/64", assignAddressOnCreation = False}
+            forProvider = {mapPublicIpOnLaunch = False, tags = {Name = "prod-public-a", "kubernetes.io/role/elb" = "1"}}
+        }
+        {
+            name = "prod-private-b"
+            externalName = "subnet-0444444444444444b"
+            cidr = "10.20.32.0/20"
+            availabilityZone = "b"
+            public = False
+            forProvider = {tags = {}}
+        }
+    ]
+    internetGateway = {externalName = "igw-0123456789abcdef0", forProvider = {tags = {Name = "prod"}}}
+    egressOnlyInternetGateway = {externalName = "eigw-0123456789abcdef0", forProvider = {tags = {}}}
+    nat = {
+        enabled = True
+        strategy = "SingleAz"
+        externalNames = {a = "nat-0ddddddddddddddd0"}
+        eipExternalNames = {a = "eipalloc-0eeeeeeeeeeeeeee0"}
+        forProvider = {a = {tags = {Name = "prod-nat-a"}}}
+        eipForProvider = {a = {tags = {}}}
+    }
+    routeTables = {
+        externalNames = {public = "rtb-0aaaaaaaaaaaaaaa0", "private-b" = "rtb-0ccccccccccccccc2"}
+        associationExternalNames = {"prod-public-a" = "rtbassoc-0aaaa11111111111a"}
+        forProvider = {public = {tags = {Name = "prod-public"}}}
+    }
+    transitGateway = {
+        enabled = True
+        externalName = "tgw-attach-0123456789abcdef0"
+        managementPolicies = ["Observe"]
+        config = {tgwId = "tgw-0123456789abcdef0"}
+        forProvider = {subnetIdRefs = [{name = "prod-private-b"}], tags = {Name = "prod-core"}}
+    }
+    flowLogs = {
+        enabled = True
+        externalName = "fl-0123456789abcdef0"
+        managementPolicies = ["Observe"]
+        config = {destination = "s3", logDestinationArn = "arn:aws:s3:::prod-vpc-flow-logs", trafficType = "ALL"}
+        forProvider = {tags = {Name = "prod-flow-logs"}}
+    }
+}
+
+# One block of the Network spec: exactly the entry's block, no key more.
+_same = lambda block: {str:} -> any {
+    block | {"(length(keys(@)))" = len(block)}
+}
+
+_policy_content = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"DenyLeave\",\"Effect\":\"Deny\",\"Action\":\"organizations:LeaveOrganization\",\"Resource\":\"*\"}]}"
+
+_policies = [
+    {
+        name = "deny-leave"
+        externalName = "p-abcd1234"
+        type = "SERVICE_CONTROL_POLICY"
+        content = _policy_content
+        forProvider = {name = "Deny: leave organization", description = "", tags = {}}
+        attachments = {
+            root = True
+            organizationalUnits = ["Workloads/Prod"]
+            accounts = ["prod", "legacy"]
+            targetIds = ["555555555555"]
+        }
+    }
+    {
+        name = "tag-policy"
+        externalName = "p-tag00001"
+        type = "TAG_POLICY"
+        content = "{\"tags\":{}}"
+        forProvider = {tags = {CostCenter = "1234"}}
+    }
+]
+
 _items = [
     # =========================================================================
     # An account under the root, referenced by name everywhere
@@ -1153,6 +1272,332 @@ _items = [
                             {servicePrincipal = "guardduty.amazonaws.com", accountId = "555555555555", "(length(keys(@)))" = 2}
                         ]
                     }
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # Networks: everything an exact import states reaches the Network
+    # =========================================================================
+    # ipam.ipv4 is the one block the Foundation writes in its own shape (poolRef
+    # or poolId; the Network gets enabled: true). Every other block is the entry's.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-network-entry-reaches-the-network-as-stated"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "acme"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    providerConfigRef = {name = "aws-management", kind = "ProviderConfig"}
+                    networks = [_network_entry]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "acme-prod"
+                    spec = {
+                        # managementPolicies, providerConfigRef, region, labels, tags and
+                        # the ten blocks below
+                        "(length(keys(@)))" = 15
+                        managementPolicies = ["Observe"]
+                        providerConfigRef = {name = "aws-management", kind = "ProviderConfig"}
+                        region = "us-east-2"
+                        tags = {Team = "payments"}
+                        ipam = {
+                            "(length(keys(@)))" = 3
+                            ipv4 = {enabled = True, poolId = "ipam-pool-0aaa111bbb222ccc3", netmaskLength = 16}
+                            ipv6Gua = _same(_network_entry.ipam.ipv6Gua)
+                            resourcePlanning = _same(_network_entry.ipam.resourcePlanning) | {
+                                ipv4 = _same(_network_entry.ipam.resourcePlanning.ipv4)
+                                ipv6 = _same(_network_entry.ipam.resourcePlanning.ipv6)
+                            }
+                        }
+                        vpc = _same(_network_entry.vpc)
+                        subnetLayout = _same(_network_entry.subnetLayout)
+                        subnets = [_same(_network_entry.subnets[0]), _same(_network_entry.subnets[1])]
+                        internetGateway = _same(_network_entry.internetGateway)
+                        egressOnlyInternetGateway = _same(_network_entry.egressOnlyInternetGateway)
+                        nat = _same(_network_entry.nat)
+                        routeTables = _same(_network_entry.routeTables)
+                        transitGateway = _same(_network_entry.transitGateway)
+                        flowLogs = _same(_network_entry.flowLogs)
+                    }
+                }
+            ]
+        }
+    }
+
+    # What a network states is kept over networkDefaults and spec.tags, also when
+    # it is false, "" or {}; what it does not state comes from the defaults.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-network-keeps-false-and-empty-over-defaults"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "defaults"
+                spec = {
+                    tags = {Owner = "ops", Stage = "shared"}
+                    networkDefaults = {
+                        subnetLayout = {
+                            availabilityZones = ["a", "b", "c"]
+                            public = {enabled = True, netmaskLength = 24}
+                            private = {enabled = True, netmaskLength = 20}
+                        }
+                        nat = {enabled = True, strategy = "SingleAz"}
+                        flowLogs = {enabled = True, config = {destination = "s3", logDestinationArn = "arn:aws:s3:::logs"}}
+                        tags = {Team = "platform", Stage = "default"}
+                    }
+                    networks = [{
+                        name = "quiet"
+                        region = "us-east-1"
+                        vpc = {cidr = "10.0.0.0/16"}
+                        subnetLayout = {public = {enabled = False}}
+                        nat = {enabled = False}
+                        flowLogs = {enabled = False, config = {}}
+                        tags = {Stage = ""}
+                    }]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "defaults-quiet"
+                    spec = {
+                        subnetLayout = {
+                            availabilityZones = ["a", "b", "c"]
+                            public = {enabled = False, netmaskLength = 24}
+                            private = {enabled = True, netmaskLength = 20}
+                        }
+                        nat = {enabled = False, strategy = "SingleAz", "(length(keys(@)))" = 2}
+                        flowLogs = {
+                            enabled = False
+                            "(length(keys(config)))" = 0
+                            "(length(keys(@)))" = 2
+                        }
+                        tags = {Stage = "", Team = "platform", Owner = "ops"}
+                    }
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # An organization that holds only its management account
+    # =========================================================================
+    # No OUs, accounts or delegated administrators: organization.externalName
+    # alone renders the Organization, so it can be adopted.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-organization-with-only-its-management-account"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "solo"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    organization = {
+                        externalName = "o-abc123def4"
+                        managementPolicies = ["Observe"]
+                        featureSet = "ALL"
+                        enabledPolicyTypes = []
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "solo"
+                    spec = {
+                        externalName = "o-abc123def4"
+                        managementPolicies = ["Observe"]
+                        organization = {
+                            managementPolicies = ["Observe"]
+                            featureSet = "ALL"
+                            enabledPolicyTypes = []
+                            "(length(keys(@)))" = 3
+                        }
+                        "(contains(keys(@), 'organizationalUnits'))" = False
+                        "(contains(keys(@), 'accounts'))" = False
+                    }
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # The role a member account ProviderConfig assumes
+    # =========================================================================
+    # memberAccountsProviderConfigs.roleName for all accounts, accounts[].roleName
+    # for one. (The default, OrganizationAccountAccessRole, is pinned above.)
+    # The credentials stay {source: PodIdentity} unless stated, and the Objects keep
+    # their own managementPolicies (["*"]) in an Observe-only Foundation: they write
+    # into the control plane, not into AWS.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-member-account-role-name"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "roles"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    memberAccountsProviderConfigs = {roleName = "HopsReadOnly"}
+                    accounts = [
+                        {name = "prod", email = "prod@test.com", externalName = "333333333333"}
+                        {name = "legacy", email = "legacy@test.com", externalName = "444444444444", roleName = "platform/LegacyAdmin"}
+                    ]
+                }
+            }
+            observedResources = [
+                _organization("roles", [
+                    {name = "prod", id = "333333333333", ready = True}
+                    {name = "legacy", id = "444444444444", ready = True}
+                ], {})
+            ]
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "roles-pc-prod"
+                    spec.managementPolicies = ["*"]
+                    spec.forProvider.manifest.spec = {
+                        assumeRoleChain = [
+                            {roleARN = "arn:aws:iam::333333333333:role/HopsReadOnly", "(length(keys(@)))" = 1}
+                        ]
+                        credentials = {source = "PodIdentity", "(length(keys(@)))" = 1}
+                        "(length(keys(@)))" = 2
+                    }
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "roles-pc-legacy"
+                    spec.forProvider.manifest.spec.assumeRoleChain = [
+                        {roleARN = "arn:aws:iam::444444444444:role/platform/LegacyAdmin", "(length(keys(@)))" = 1}
+                    ]
+                }
+                # roleName is the Foundation's own: it is not passed to the Organization
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "roles"
+                    spec.accounts = [
+                        {name = "prod", email = "prod@test.com", externalName = "333333333333", "(length(keys(@)))" = 3}
+                        {name = "legacy", email = "legacy@test.com", externalName = "444444444444", "(length(keys(@)))" = 3}
+                    ]
+                }
+            ]
+        }
+    }
+
+    # memberAccountsProviderConfigs.credentials is the ProviderConfig's
+    # spec.credentials as given: a control plane that is not on EKS states its own.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-member-account-credentials"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "creds"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    memberAccountsProviderConfigs = {
+                        credentials = {
+                            source = "Secret"
+                            secretRef = {namespace = "crossplane-system", name = "aws-creds", key = "credentials"}
+                        }
+                    }
+                    accounts = [
+                        {name = "prod", email = "prod@test.com", externalName = "333333333333"}
+                    ]
+                }
+            }
+            observedResources = [
+                _organization("creds", [
+                    {name = "prod", id = "333333333333", ready = True}
+                ], {})
+            ]
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "creds-pc-prod"
+                    spec.forProvider.manifest.spec = {
+                        assumeRoleChain = [
+                            {roleARN = "arn:aws:iam::333333333333:role/OrganizationAccountAccessRole"}
+                        ]
+                        credentials = {
+                            source = "Secret"
+                            secretRef = {namespace = "crossplane-system", name = "aws-creds", key = "credentials"}
+                            "(length(keys(@)))" = 2
+                        }
+                        "(length(keys(@)))" = 2
+                    }
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # Policies and their attachments reach the Organization as stated
+    # =========================================================================
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-policies"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "policies"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    organization = {externalName = "o-abc123def4", managementPolicies = ["Observe"]}
+                    policies = _policies
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Organization"
+                    metadata.name = "policies"
+                    spec.policies = [
+                        _same(_policies[0]) | {
+                            forProvider = _same(_policies[0].forProvider) | {"(length(keys(tags)))" = 0}
+                            attachments = _same(_policies[0].attachments)
+                        }
+                        _same(_policies[1]) | {forProvider = _same(_policies[1].forProvider)}
+                    ]
                 }
             ]
         }

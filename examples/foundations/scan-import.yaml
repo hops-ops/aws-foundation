@@ -5,9 +5,11 @@
 #
 # What it adopts:
 # - the Organization, its OUs, accounts in OUs and an account under the root
+# - a service control policy and what it is attached to
 # - Identity Center groups, users, permission sets and their assignments
 # - the IPAM (hosted in the network account), a custom scope and its pools
 # - a RAM share of an IPAM pool
+# - a VPC with its subnets listed one by one
 #
 # How to read it:
 # - `externalName` is the AWS ID (or ARN) of the existing resource
@@ -96,6 +98,28 @@ spec:
     # An account that is not in this spec, by its ID.
     - servicePrincipal: guardduty.amazonaws.com
       accountId: "555555555555"
+
+  # Customer policies and what they are attached to. `name` is a key;
+  # forProvider states the policy's name, description and tags in AWS.
+  # AWS-managed policies (p-FullAWSAccess) are left out: AWS attaches them itself.
+  policies:
+    - name: deny-leave-organization
+      externalName: p-abcd1234
+      type: SERVICE_CONTROL_POLICY
+      content: '{"Version":"2012-10-17","Statement":[{"Sid":"DenyLeave","Effect":"Deny","Action":"organizations:LeaveOrganization","Resource":"*"}]}'
+      forProvider:
+        name: "Deny: leave organization"
+        description: ""
+        tags: {}
+      attachments:
+        root: true
+        organizationalUnits:
+          - Workloads/Prod
+        accounts:
+          - legacy
+        # A target that is not in this spec, by its ID.
+        targetIds:
+          - "555555555555"
 
   # ---------------------------------------------------------------------------
   # Identity Center
@@ -210,3 +234,51 @@ spec:
         - name: workloads
           type: organizationalUnit
           ouRef: Workloads
+
+  # ---------------------------------------------------------------------------
+  # A VPC in the prod account: its subnets listed, its space planned in the IPAM
+  # ---------------------------------------------------------------------------
+  # Every block is passed to the Network as given (see the aws-network example
+  # import-observe-only.yaml for route tables, NAT, gateways and flow logs).
+  networks:
+    - name: prod
+      account: prod
+      region: us-east-1
+      ipam:
+        ipv4:
+          poolRef: global
+          netmaskLength: 16
+        # The VPC resource-planning pool and its CIDR live in the IPAM account.
+        resourcePlanning:
+          providerConfigRef:
+            name: network
+            kind: ProviderConfig
+          ipv4:
+            enabled: true
+            scopeId: ipam-scope-0aaa111bbb222ccc3
+            externalName: ipam-pool-0111aaa222bbb333c
+            cidrExternalName: 10.20.0.0/16_ipam-pool-0111aaa222bbb333c
+            forProvider:
+              tags: {}
+      vpc:
+        externalName: vpc-0123456789abcdef0
+        forProvider:
+          tags:
+            Name: prod
+      # Listed subnets: any mix of zones, each with its own ID and exact tags.
+      subnets:
+        - name: prod-public-a
+          externalName: subnet-0111111111111111a
+          cidr: 10.20.0.0/24
+          availabilityZone: a
+          public: true
+          forProvider:
+            mapPublicIpOnLaunch: false
+            tags:
+              Name: prod-public-a
+        - name: prod-private-b
+          externalName: subnet-0444444444444444b
+          cidr: 10.20.32.0/20
+          availabilityZone: b
+          forProvider:
+            tags: {}

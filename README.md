@@ -726,7 +726,7 @@ Already have an AWS Organization, Identity Center, IPAM, RAM shares, or VPCs? A 
 - `externalName` is the ID (or ARN) of the resource that already exists. It is adopted, not created.
 - `managementPolicies` say what Crossplane may do. `["Observe"]` reads AWS and changes nothing. `["Create", "Observe", "Update", "LateInitialize"]` manages a resource but never deletes it. Set it for the whole Foundation, or on one organization, OU, account, group, permission set, pool, share, or network.
 - `forProvider` carries a value exactly as it is in AWS (a name, a description, the whole tag set) in place of what the packages would write, so taking over management later changes nothing.
-- The Foundation still creates a ProviderConfig per account. They live in the control plane, not in AWS, in `memberAccountsProviderConfigs.namespace` (default `default`): use the Foundation's namespace, so that an IPAM, RAM share, or network that names an account finds it.
+- The Foundation still creates a ProviderConfig per account. They live in the control plane, not in AWS, in `memberAccountsProviderConfigs.namespace` (default `default`): use the Foundation's namespace, so that an IPAM, RAM share, or network that names an account finds it. Each assumes `OrganizationAccountAccessRole` in its account unless `roleName` says otherwise (below).
 
 ```yaml
 apiVersion: aws.hops.ops.com.ai/v1alpha1
@@ -783,6 +783,22 @@ spec:
       account: acme-prod         # An account of this Foundation, by name
     - servicePrincipal: guardduty.amazonaws.com
       accountId: "555555555555"  # Any other account, by ID
+
+  # Customer policies and what each is attached to (not p-FullAWSAccess)
+  policies:
+    - name: deny-leave           # A key
+      externalName: p-abcd1234
+      type: SERVICE_CONTROL_POLICY
+      content: '{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Action":"organizations:LeaveOrganization","Resource":"*"}]}'
+      forProvider:
+        name: Deny leaving       # The policy's name in AWS
+        description: ""
+        tags: {}
+      attachments:
+        root: true
+        organizationalUnits: [Workloads/Prod-EU]
+        accounts: [acme-legacy]
+        targetIds: ["555555555555"]  # A root, OU, or account not in this spec
 
   # Groups, users, and permission sets are passed to IdentityCenter as given
   identityCenter:
@@ -854,9 +870,19 @@ spec:
 
 **Accounts directly under the organization root.** An existing account that was never moved into an OU is declared in `accounts` without an `ou`. It gets a ProviderConfig and is resolved by name like any other account: as an assignment target, a RAM share principal, or a network's `account`. The ProviderConfig assumes `OrganizationAccountAccessRole`: an account that joined the organization by invitation only has that role if you created it. An account whose `ou` is not a path in `organizationalUnits` is left out of the Organization.
 
+**An organization that holds only its management account** has no OUs or member accounts to list: `organization.externalName` alone renders the Organization, so it is adopted too. Mind `managementPolicies`: without `["Observe"]`, the Organization manages the organization it adopts, like one with OUs does.
+
+**Policies.** Each entry of `policies` is an organization policy (a service control policy, or another type) with its document in `content`, and `attachments` lists the root, the OUs (by path), the accounts (by name), and any other target (by ID) it is attached to. The provider compares `content` with AWS by meaning, not by text. An attachment is rendered once the policy's ID and the target's ID are known: at once when both are stated as `externalName`, after creation otherwise. Leave out AWS-managed policies such as `p-FullAWSAccess`.
+
+**The role a member-account ProviderConfig assumes** is `OrganizationAccountAccessRole` unless `memberAccountsProviderConfigs.roleName` names another for all accounts, or `accounts[].roleName` for one. The ProviderConfig cannot narrow the role's permissions (the provider's `assumeRoleChain` takes no session policy): for a read-only session, name a role that is read-only.
+
+**The credentials a member-account ProviderConfig starts from** are `{source: PodIdentity}`, which only works on EKS. On any other control plane, state them in `memberAccountsProviderConfigs.credentials`: it is the ProviderConfig's `spec.credentials`, passed through (for example `source: Secret` with a `secretRef`). The ProviderConfig objects keep their own `memberAccountsProviderConfigs.managementPolicies` (default `["*"]`) in an Observe-only Foundation: they are written into the control plane, not into AWS.
+
 **An IPAM without pools** is only rendered with `ipam.enabled: true`.
 
-**VPCs.** A network imports its VPC, subnets, route tables, and gateways by `externalName`: see [`examples/foundations/import-existing.yaml`](examples/foundations/import-existing.yaml), which also shows keeping an imported resource under management without ever deleting it.
+**VPCs.** A network imports its VPC, subnets, route tables, and gateways by `externalName`: see [`examples/foundations/import-existing.yaml`](examples/foundations/import-existing.yaml), which also shows keeping an imported resource under management without ever deleting it. Every block of a network entry is passed to the Network as given, including `subnets` (a VPC whose subnets the layout cannot describe), `ipam.ipv6Gua` and `ipam.resourcePlanning`, and each block's `forProvider`; only `ipam.ipv4` and `ipam.ipv6Ula` are written in the Foundation's own shape (`poolRef` or `poolId`).
+
+**Network defaults.** `subnetLayout`, `nat`, `flowLogs` and `tags` of a network are completed from `networkDefaults` (and `spec.tags`): what the network states is kept, also when it is `false`, `""` or `{}`, and the defaults fill in only what it does not state.
 
 ## Using Account ProviderConfigs
 

@@ -8,11 +8,13 @@
 {{- $eff := $state.spec.effective }}
 
 # Determine if organization should render
-# Enabled if: has OUs, has accounts, or has delegated admins
+# Enabled if: has OUs, accounts or policies, states the organization to adopt
+# (organization.externalName: it may hold nothing but its management account),
+# or has delegated admins
 {{- $ous := $eff.organizationalUnits }}
 {{- $accounts := $eff.accounts }}
 {{- $delegatedAdmins := $eff.delegatedAdministrators }}
-{{- $render := or (gt (len $ous) 0) (gt (len $accounts) 0) (gt (len $delegatedAdmins) 0) }}
+{{- $render := or $eff.organization.enabled (gt (len $delegatedAdmins) 0) }}
 
 # Build account lookup: name -> config
 {{- $accountsByName := dict }}

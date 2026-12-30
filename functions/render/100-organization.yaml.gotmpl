@@ -109,4 +109,8 @@ spec:
       {{- end }}
     {{- end }}
   {{- end }}
+  {{- /* Policies and their attachments - passed through as given */}}
+  {{- if gt (len $eff.policies) 0 }}
+  policies: {{ toJson $eff.policies }}
+  {{- end }}
 {{- end }}
