@@ -23,7 +23,7 @@ spec:
     name: {{ $network.providerConfig | toJson }}
     kind: ProviderConfig
   region: {{ $network.region }}
-  labels: {{ $state.foundation.labels | toJson }}
+  labels: {{ $network.labels | toJson }}
   {{- if gt (len $network.tags) 0 }}
   tags:
     {{- toYaml $network.tags | nindent 4 }}

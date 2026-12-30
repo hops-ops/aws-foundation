@@ -1178,6 +1178,16 @@ spec:
                         networkDefaults.tags (later wins).
                       x-kubernetes-preserve-unknown-fields: true
 
+                    # Network-specific labels
+                    labels:
+                      type: object
+                      description: |
+                        Labels on this network's Kubernetes resources. Merged with
+                        spec.labels (the network's win).
+                      additionalProperties:
+                        type: string
+                      x-kubernetes-preserve-unknown-fields: true
+
                     # Management policies override
                     managementPolicies:
                       type: array

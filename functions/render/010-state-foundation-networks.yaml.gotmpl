@@ -32,7 +32,7 @@
 {{- $render := $eff.networks.enabled }}
 
 # What a network does not state itself: networkDefaults, and for tags
-# networkDefaults.tags over spec.tags
+# networkDefaults.tags over spec.tags; for labels spec.labels
 {{- $defaultTags := deepCopy $networkDefaults.tags }}
 {{- template "foundation.fillDefaults" (dict "into" $defaultTags "from" $tags) }}
 {{- $defaults := dict
@@ -40,6 +40,7 @@
   "nat" $networkDefaults.nat
   "flowLogs" $networkDefaults.flowLogs
   "tags" $defaultTags
+  "labels" $eff.labels
 }}
 
 # Build processed networks list with resolved values
@@ -57,10 +58,10 @@
     {{- $networkProviderConfig = $eff.providerConfigRef.name }}
   {{- end }}
 
-  # subnetLayout, nat, flowLogs and tags: what the network states, completed from the
-  # defaults (see foundation.fillDefaults)
+  # subnetLayout, nat, flowLogs, tags and labels: what the network states, completed from
+  # the defaults (see foundation.fillDefaults)
   {{- $own := dict }}
-  {{- range $key := list "subnetLayout" "nat" "flowLogs" "tags" }}
+  {{- range $key := list "subnetLayout" "nat" "flowLogs" "tags" "labels" }}
     {{- if hasKey $network $key }}
       {{- $_ := set $own $key (get $network $key) }}
     {{- end }}
@@ -135,6 +136,7 @@
     "flowLogs" $own.flowLogs
     "additionalFlowLogs" ($network.additionalFlowLogs | default list)
     "tags" $own.tags
+    "labels" $own.labels
     "vpc" ($network.vpc | default dict)
     "internetGateway" ($network.internetGateway | default dict)
     "egressOnlyInternetGateway" ($network.egressOnlyInternetGateway | default dict)

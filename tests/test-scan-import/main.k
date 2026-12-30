@@ -1579,6 +1579,55 @@ _items = [
         }
     }
 
+    # A network's labels are its own over spec.labels, like its tags; a network
+    # without any has the Foundation's.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-network-labels-over-foundation-labels"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "labels"
+                spec = {
+                    labels = {team = "ops", stage = "shared"}
+                    networks = [
+                        {name = "own", region = "us-east-1", vpc = {cidr = "10.0.0.0/16"}, labels = {stage = "", tier = "1"}}
+                        {name = "none", region = "us-east-1", vpc = {cidr = "10.1.0.0/16"}}
+                    ]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "labels-own"
+                    spec = _exactly("labels", {
+                        "hops.ops.com.ai/foundation" = "labels"
+                        "hops.ops.com.ai/managed" = "true"
+                        team = "ops"
+                        stage = ""
+                        tier = "1"
+                    })
+                }
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "labels-none"
+                    spec = _exactly("labels", {
+                        "hops.ops.com.ai/foundation" = "labels"
+                        "hops.ops.com.ai/managed" = "true"
+                        team = "ops"
+                        stage = "shared"
+                    })
+                }
+            ]
+        }
+    }
+
     # =========================================================================
     # An organization that holds only its management account
     # =========================================================================
