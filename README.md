@@ -882,7 +882,70 @@ spec:
 
 **VPCs.** A network imports its VPC, subnets, route tables, and gateways by `externalName`: see [`examples/foundations/import-existing.yaml`](examples/foundations/import-existing.yaml), which also shows keeping an imported resource under management without ever deleting it. Every block of a network entry is passed to the Network as given, including `subnets` (a VPC whose subnets the layout cannot describe), `ipam.ipv6Gua` and `ipam.resourcePlanning`, and each block's `forProvider`; only `ipam.ipv4` and `ipam.ipv6Ula` are written in the Foundation's own shape (`poolRef` or `poolId`).
 
-**Network defaults.** `subnetLayout`, `nat`, `flowLogs` and `tags` of a network are completed from `networkDefaults` (and `spec.tags`): what the network states is kept, also when it is `false`, `""` or `{}`, and the defaults fill in only what it does not state.
+**A VPC of any shape fits in `networks`**, so it needs no Network file of its own. [`examples/foundations/import-network-shapes.yaml`](examples/foundations/import-network-shapes.yaml) uses all of these in one network:
+
+```yaml
+spec:
+  networks:
+    - name: shared
+      region: us-east-2
+      vpc:
+        cidr: 10.60.0.0/16               # With listed subnets, state the range itself
+        externalName: vpc-0123456789abcdef0
+        secondaryCidrs:                  # IPv4 ranges next to cidr
+          - name: pods
+            cidr: 100.64.0.0/16
+            externalName: vpc-cidr-assoc-0123456789abcdef0
+      subnets:
+        - name: shared-app-a
+          externalName: subnet-0222222222222222a
+          cidr: 10.60.16.0/20
+          availabilityZone: a
+          routeTable: app                # Key of the table it uses, here `private-app`
+      routeTables:
+        additionalKeys: [private-spare]  # Tables no subnet uses
+        externalNames:
+          private-app: rtb-0bbbbbbbbbbbbbbb1
+          private-spare: rtb-0eeeeeeeeeeeeeee4
+        associationExternalNames:
+          shared-app-a: rtbassoc-0bbbb22222222222a
+        routes:                          # Routes next to the default ones
+          private-app:
+            - destination: 10.0.0.0/8
+              target: tgw-0123456789abcdef0
+              externalName: rtb-0bbbbbbbbbbbbbbb1_10.0.0.0/8
+        defaultRoutes:
+          private-app: false             # A table without the default routes
+      flowLogs:                          # The first flow log
+        enabled: true
+        externalName: fl-0123456789abcdef0
+        config: {destination: s3, logDestinationArn: "arn:aws:s3:::example-vpc-flow-logs"}
+      additionalFlowLogs:                # Any further ones
+        - name: rejected
+          externalName: fl-0123456789abcdef1
+          config:
+            destination: kinesis-data-firehose
+            logDestinationArn: arn:aws:firehose:us-east-2:111111111111:deliverystream/rejected
+            trafficType: REJECT
+      vpcEndpoints:
+        - name: s3
+          type: Gateway
+          serviceName: com.amazonaws.us-east-2.s3
+          externalName: vpce-0123456789abcdef0
+          routeTables: [private-app]     # By key. An Interface endpoint has subnets, by name
+```
+
+To move a Network file into the Foundation, copy its `spec` into an entry and change only this:
+
+| In the Network file | In `networks[]` |
+|---------------------|-----------------|
+| `metadata.name` | `name`. The Network is then called `<foundation name>-<name>`, and so are the resources it names after itself: adjust references to them, such as a layout subnet in `transitGateway.forProvider.subnetIdRefs` |
+| `providerConfigRef` | `account`, a name in `spec.accounts`. Omit it for the account of `spec.providerConfigRef` |
+| `ipam.ipv4`, `ipam.ipv6Ula` | Without `enabled`: a `poolId` or `poolRef` enables it |
+
+The Network package has to be a release that has these fields. VPC endpoints with `routeTables` or `subnets` need provider-aws-ec2 v2.7.0 or later.
+
+**Network defaults.** `subnetLayout`, `nat`, `flowLogs` and `tags` of a network are completed from `networkDefaults` (and `spec.tags`): what the network states is kept, also when it is `false`, `""` or `{}`, and the defaults fill in only what it does not state. `labels` are completed from `spec.labels` the same way. Lists, such as `subnets`, `additionalFlowLogs` and `vpcEndpoints`, are the network's alone.
 
 ## Using Account ProviderConfigs
 
