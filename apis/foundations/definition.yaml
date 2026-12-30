@@ -1302,7 +1302,8 @@ spec:
                     principals:
                       type: array
                       description: |
-                        Principals to share with. Can be accounts, OUs, or the organization.
+                        Principals to share with. Can be accounts, OUs, the organization,
+                        IAM roles and users, or services.
                         Account names from spec.accounts[] are automatically resolved to account IDs.
                       items:
                         type: object
@@ -1316,12 +1317,14 @@ spec:
                           type:
                             type: string
                             description: Principal type.
-                            enum: [account, organization, organizationalUnit]
+                            enum: [account, organization, organizationalUnit, iamRole, iamUser, service]
                           id:
                             type: string
                             description: |
                               Direct principal ID (account ID, org ID, or OU ID).
                               For accounts, can also use account name from spec.accounts[].
+                              For services, the service principal
+                              (e.g., pca-connector-ad.amazonaws.com); required.
                           accountRef:
                             type: string
                             description: |
@@ -1330,8 +1333,9 @@ spec:
                           arn:
                             type: string
                             description: |
-                              Direct principal ARN (for organization or OU).
-                              Required for organization and organizationalUnit types if not using ouRef.
+                              Direct principal ARN (for organization, OU, IAM role or IAM user).
+                              Required for organization and organizationalUnit types if not using ouRef,
+                              and for iamRole and iamUser types.
                           ouRef:
                             type: string
                             description: |

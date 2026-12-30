@@ -19,6 +19,7 @@ EXAMPLES := \
     examples/foundations/enterprise.yaml::examples/test/mocks/observed-resources/enterprise/steps/1 \
     examples/foundations/import-existing.yaml:: \
     examples/foundations/import-network-shapes.yaml:: \
+    examples/foundations/import-share-principals.yaml:: \
     examples/foundations/scan-import.yaml:: \
     examples/foundations/scan-import.yaml::examples/test/mocks/observed-resources/scan-import/steps/1 \
     examples/foundations/with-networks.yaml:: \

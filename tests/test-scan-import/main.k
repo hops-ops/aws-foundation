@@ -14,9 +14,10 @@ import models.io.upbound.dev.meta.v1alpha1 as metav1alpha1
 #
 # validate is False: every test here renders a child XR with fields that only
 # the next child package releases have (Organization spec.accounts,
-# IdentityCenter assignments, IPAM scopes[].forProvider, RAMShare
-# externalName/forProvider, Network additionalFlowLogs, vpcEndpoints and
-# subnets[].ipv6.native). Set it to True once those are dependencies.
+# IdentityCenter assignments, IPAM scopes[].forProvider, additionalCidrs and
+# provisionCidr, RAMShare externalName/forProvider and its IAM and service
+# principals, Network additionalFlowLogs, vpcEndpoints and subnets[].ipv6.native).
+# Set it to True once those are dependencies.
 # Keys in parentheses are JMESPath expressions.
 
 _composition = "apis/foundations/composition.yaml"
@@ -286,6 +287,15 @@ _policies = [
         forProvider = {tags = {CostCenter = "1234"}}
     }
 ]
+
+_pools_with_and_without_cidrs = {
+    ipv4 = [{
+        name = "euw1"
+        cidr = "10.16.0.0/12"
+        additionalCidrs = [{name = "10-32-0-0-12", cidr = "10.32.0.0/12", externalName = "10.32.0.0/12_ipam-pool-0aaa111bbb222ccc3"}]
+    }]
+    ipv6.gua = [{name = "byoip-v6", publicIpSource = "byoip", provisionCidr = False, forProvider = {awsService = ""}}]
+}
 
 _items = [
     # =========================================================================
@@ -1873,6 +1883,100 @@ _items = [
                         }
                         _same(_policies[1]) | {forProvider = _same(_policies[1].forProvider)}
                     ]
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # Shares with IAM identities and services
+    # =========================================================================
+    # An IAM role or user is stated by arn, a service by id; the RAMShare gets
+    # each in the field its type reads. As for every other principal, one that
+    # lacks its value holds its share back: resourceRefs lists every composed
+    # resource and lists are compared exactly.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-shares-with-iam-identities-and-services"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "principals"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    region = "us-east-1"
+                    ramShares = [
+                        {
+                            name = "ca"
+                            principals = [
+                                {name = "issuer", type = "iamRole", arn = "arn:aws:iam::333333333333:role/pki/cert-issuer"}
+                                {name = "alice", type = "iamUser", arn = "arn:aws:iam::333333333333:user/alice@example.com"}
+                                {name = "connector", type = "service", id = "pca-connector-ad.amazonaws.com"}
+                            ]
+                        }
+                        {name = "role-without-arn", principals = [{name = "issuer", type = "iamRole"}]}
+                        {name = "user-without-arn", principals = [{name = "alice", type = "iamUser"}]}
+                        {name = "service-without-id", principals = [{name = "connector", type = "service"}]}
+                    ]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "RAMShare"
+                    metadata.name = "principals-ca"
+                    spec.principals = [
+                        {name = "issuer", type = "iamRole", arn = "arn:aws:iam::333333333333:role/pki/cert-issuer"}
+                        {name = "alice", type = "iamUser", arn = "arn:aws:iam::333333333333:user/alice@example.com"}
+                        {name = "connector", type = "service", id = "pca-connector-ad.amazonaws.com"}
+                    ]
+                }
+                {
+                    apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                    kind = "Foundation"
+                    metadata.name = "principals"
+                    spec.crossplane.resourceRefs = [
+                        {apiVersion = _child, kind = "RAMShare", name = "principals-ca"}
+                    ]
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # Pools with several CIDRs, and with none
+    # =========================================================================
+    # The Foundation passes pools on as given, so what the IPAM package has for
+    # them arrives there: additionalCidrs, and an explicit provisionCidr = false.
+
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-import-pool-cidrs-reach-the-ipam"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "cidrs"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    region = "us-east-1"
+                    ipam.pools = _pools_with_and_without_cidrs
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "IPAM"
+                    metadata.name = "cidrs-ipam"
+                    spec.pools = _pools_with_and_without_cidrs
                 }
             ]
         }

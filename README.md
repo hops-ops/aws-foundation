@@ -864,9 +864,17 @@ spec:
         - name: legacy
           type: account
           accountRef: acme-legacy
+        - name: cert-issuer
+          type: iamRole          # or iamUser
+          arn: arn:aws:iam::333333333333:role/cert-issuer
+        - name: pca-connector-ad
+          type: service
+          id: pca-connector-ad.amazonaws.com
 ```
 
 **The organization as it is.** Without `forProvider`, an account is named after its `name` and OUs and accounts get the default tags (`hops.ops.com.ai/managed`, `hops.ops.com.ai/foundation`, ...), which an organization that Hops did not create does not have. `forProvider.name` states the real name, and `forProvider.tags` the exact tag set (`{}` for none), of an OU or an account. `organization.featureSet` and `organization.enabledPolicyTypes` state the organization's own settings: when `enabledPolicyTypes` is absent the Organization enables its four default types, and an empty list means none.
+
+**Pools and shares as they are.** Pools go to the IPAM as given, so what it has for importing them works here too: `additionalCidrs` for a pool with several CIDRs, and `provisionCidr: false` for a top-level public IPv6 pool that has none. The principals of a share are accounts (`accountRef` or `id`), OUs (`ouRef` or `arn`), the organization, IAM roles and users (`arn`) and services (`id`, the service principal). A share is created only once every principal and resource in it resolves, so one without its value holds the share back.
 
 **Accounts directly under the organization root.** An existing account that was never moved into an OU is declared in `accounts` without an `ou`. It gets a ProviderConfig and is resolved by name like any other account: as an assignment target, a RAM share principal, or a network's `account`. The ProviderConfig assumes `OrganizationAccountAccessRole`: an account that joined the organization by invitation only has that role if you created it. An account whose `ou` is not a path in `organizationalUnits` is left out of the Organization.
 

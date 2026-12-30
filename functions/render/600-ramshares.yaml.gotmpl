@@ -52,7 +52,7 @@ spec:
     {{- range $principal := $share.principals }}
     - name: {{ $principal.name | toJson }}
       type: {{ $principal.type }}
-      {{- if eq $principal.type "account" }}
+      {{- if or (eq $principal.type "account") (eq $principal.type "service") }}
       id: "{{ $principal.id }}"
       {{- else }}
       arn: {{ $principal.arn }}
