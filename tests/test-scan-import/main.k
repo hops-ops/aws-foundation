@@ -1,4 +1,5 @@
 import json
+import models.ai.com.ops.hops.aws.v1alpha1 as awsv1alpha1
 import models.io.upbound.dev.meta.v1alpha1 as metav1alpha1
 
 # =============================================================================
@@ -14,8 +15,8 @@ import models.io.upbound.dev.meta.v1alpha1 as metav1alpha1
 # validate is False: every test here renders a child XR with fields that only
 # the next child package releases have (Organization spec.accounts,
 # IdentityCenter assignments, IPAM scopes[].forProvider, RAMShare
-# externalName/forProvider, Network additionalFlowLogs and vpcEndpoints). Set it
-# to True once those are dependencies.
+# externalName/forProvider, Network additionalFlowLogs, vpcEndpoints and
+# subnets[].ipv6.native). Set it to True once those are dependencies.
 # Keys in parentheses are JMESPath expressions.
 
 _composition = "apis/foundations/composition.yaml"
@@ -251,6 +252,15 @@ _shapes = {
         }
     ]
 }
+
+# One IPv6-only subnet among others. They have the type that `make build` generates
+# from the XRD, so a field the XRD lacks fails here: the API server drops such a
+# field, a render does not. As in _shapes, fields with a schema default are stated.
+_ipv6_only_subnets: [awsv1alpha1.AwsHopsOpsComAiV1alpha1FoundationSpecNetworksItems0SubnetsItems0] = [
+    {name = "v6-app-a", externalName = "subnet-0111111111111111a", cidr = "10.70.0.0/20", availabilityZone = "a", public = False, ipv6 = {amazonProvidedCidr = "2600:1f16:abc::/64"}}
+    {name = "v6-pods-a", externalName = "subnet-0222222222222222a", availabilityZone = "a", public = False, routeTable = "pods", ipv6 = {native = True, amazonProvidedCidr = "2600:1f16:abc:1::/64", assignAddressOnCreation = False}, forProvider = {enableDns64 = True, tags = {}}}
+    {name = "v6-db-a", externalName = "subnet-0333333333333333a", cidr = "10.70.16.0/24", availabilityZone = "a", public = False}
+]
 
 _policy_content = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"DenyLeave\",\"Effect\":\"Deny\",\"Action\":\"organizations:LeaveOrganization\",\"Resource\":\"*\"}]}"
 
@@ -1574,6 +1584,39 @@ _items = [
                     metadata.name = "acme-plain"
                     # managementPolicies, providerConfigRef, region, labels, tags, vpc and flowLogs
                     spec = {"(length(keys(@)))" = 7}
+                }
+            ]
+        }
+    }
+
+    # An IPv6-only subnet (ipv6.native: a /64 and no cidr) next to a dual-stack and an
+    # IPv4 one: the Network carries native, and no cidr for that subnet.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-network-passes-on-an-ipv6-only-subnet"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "acme"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    networks = [{name = "v6", region = "us-east-2", vpc = {cidr = "10.70.0.0/16"}, subnets = _ipv6_only_subnets}]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "acme-v6"
+                    spec = {
+                        "(subnets[?ipv6.native].name)" = ["v6-pods-a"]
+                        "(subnets[?!cidr].name)" = ["v6-pods-a"]
+                        **_exactly("subnets", _ipv6_only_subnets)
+                    }
                 }
             ]
         }

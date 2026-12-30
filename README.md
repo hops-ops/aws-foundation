@@ -935,6 +935,8 @@ spec:
           routeTables: [private-app]     # By key. An Interface endpoint has subnets, by name
 ```
 
+An IPv6-only subnet goes in `subnets` with `ipv6.native: true` and its /64 (`ipv6.amazonProvidedCidr` or `ipv6.ulaCidr`), and without a `cidr`.
+
 To move a Network file into the Foundation, copy its `spec` into an entry and change only this:
 
 | In the Network file | In `networks[]` |
