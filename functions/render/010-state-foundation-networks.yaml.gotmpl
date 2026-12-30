@@ -133,12 +133,14 @@
     "subnets" ($network.subnets | default list)
     "nat" $own.nat
     "flowLogs" $own.flowLogs
+    "additionalFlowLogs" ($network.additionalFlowLogs | default list)
     "tags" $own.tags
     "vpc" ($network.vpc | default dict)
     "internetGateway" ($network.internetGateway | default dict)
     "egressOnlyInternetGateway" ($network.egressOnlyInternetGateway | default dict)
     "routeTables" ($network.routeTables | default dict)
     "transitGateway" ($network.transitGateway | default dict)
+    "vpcEndpoints" ($network.vpcEndpoints | default list)
     "managementPolicies" ($network.managementPolicies | default $eff.managementPolicies)
     "ipam" (dict
       "ipv4" (dict

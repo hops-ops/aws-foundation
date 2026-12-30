@@ -109,6 +109,14 @@ spec:
   flowLogs:
     {{- toYaml $network.flowLogs | nindent 4 }}
   {{- end }}
+
+  {{- /* Further flow logs and VPC endpoints - passed through as given */}}
+  {{- if gt (len $network.additionalFlowLogs) 0 }}
+  additionalFlowLogs: {{ toJson $network.additionalFlowLogs }}
+  {{- end }}
+  {{- if gt (len $network.vpcEndpoints) 0 }}
+  vpcEndpoints: {{ toJson $network.vpcEndpoints }}
+  {{- end }}
   {{- end }}
 {{- end }}
 {{- end }}

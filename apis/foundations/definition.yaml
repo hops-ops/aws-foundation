@@ -886,6 +886,20 @@ spec:
                             type: boolean
                             description: Whether this is a public subnet (maps public IP on launch).
                             default: false
+                          routeTable:
+                            type: string
+                            description: |
+                              Key of the route table this subnet uses. Subnets of one
+                              tier that state the same key share a table. Omitted, a
+                              private subnet uses its zone's table (the key is the
+                              zone suffix) and public subnets share one table.
+                              In the routeTables maps the table is "private-{key}" or
+                              "public-{key}".
+                              With HighlyAvailable NAT a private table uses the NAT
+                              gateway of the zone it is named after, else that of the
+                              first listed subnet that states the key.
+                            maxLength: 63
+                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
                           ipv6:
                             type: object
                             description: |
@@ -959,12 +973,202 @@ spec:
                             tgwId:
                               type: string
                               description: Existing Transit Gateway ID.
+                            # No default here: the Network's own (true) applies.
+                            routeTablePropagation:
+                              type: boolean
+                              description: Enable route table propagation. Omitted means true.
 
                     # Flow logs
                     flowLogs:
                       type: object
                       description: VPC Flow Logs configuration overrides.
                       x-kubernetes-preserve-unknown-fields: true
+
+                    # additionalFlowLogs and vpcEndpoints: the Network XRD's own schema, passed through as given
+                    additionalFlowLogs:
+                      type: array
+                      description: |
+                        Flow logs of the VPC next to flowLogs, e.g. a second destination
+                        or traffic type. Each item is one flow log: there is no enabled.
+                      maxItems: 50
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                      - name
+                      items:
+                        type: object
+                        required:
+                        - name
+                        - config
+                        properties:
+                          name:
+                            type: string
+                            description: |
+                              Key of this flow log; its resource is named
+                              "{network}-flow-log-{name}".
+                            maxLength: 63
+                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                          externalName:
+                            type: string
+                            description: |
+                              Flow log ID to adopt (e.g., fl-0123456789abcdef0).
+                              When set, Crossplane imports the existing flow log instead of creating a new one.
+                          managementPolicies:
+                            type: array
+                            description: Management operations for this flow log. Overrides top-level if set.
+                            items:
+                              type: string
+                              enum:
+                              - "*"
+                              - Create
+                              - Observe
+                              - Update
+                              - Delete
+                              - LateInitialize
+                          forProvider:
+                            type: object
+                            description: |
+                              Pass-through for this flow log's forProvider fields, such
+                              as maxAggregationInterval (600 when omitted) and
+                              logFormat. Each key replaces the template's whole value
+                              for that key: tags is the complete tag set (nothing is
+                              stamped; {} for no tags).
+                            x-kubernetes-preserve-unknown-fields: true
+                          config:
+                            type: object
+                            required:
+                            - logDestinationArn
+                            properties:
+                              destination:
+                                type: string
+                                description: Log destination type.
+                                enum:
+                                - cloudwatch
+                                - s3
+                                - kinesis-data-firehose
+                                default: cloudwatch
+                              logDestinationArn:
+                                type: string
+                                description: |
+                                  ARN of CloudWatch Logs group, S3 bucket or
+                                  Firehose delivery stream.
+                                minLength: 1
+                              iamRoleArn:
+                                type: string
+                                description: |
+                                  IAM role ARN for CloudWatch or cross-account
+                                  Firehose delivery. Not used with s3.
+                              trafficType:
+                                type: string
+                                description: Traffic type to capture.
+                                enum:
+                                - ALL
+                                - ACCEPT
+                                - REJECT
+                                default: ALL
+
+                    vpcEndpoints:
+                      type: array
+                      description: VPC endpoints of the Network.
+                      maxItems: 200
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                      - name
+                      items:
+                        type: object
+                        required:
+                        - name
+                        - serviceName
+                        x-kubernetes-validations:
+                        - rule: "self.type == 'Gateway' || !has(self.routeTables)"
+                          message: only a Gateway endpoint has routeTables.
+                        - rule: "self.type != 'Gateway' || !(has(self.subnets) || has(self.securityGroupIds))"
+                          message: a Gateway endpoint has no subnets and no securityGroupIds.
+                        properties:
+                          name:
+                            type: string
+                            description: |
+                              Key of this endpoint; its resource is named
+                              "{network}-endpoint-{name}".
+                            maxLength: 63
+                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                          type:
+                            type: string
+                            description: Endpoint type.
+                            enum:
+                            - Gateway
+                            - Interface
+                            - GatewayLoadBalancer
+                            default: Gateway
+                          serviceName:
+                            type: string
+                            description: |
+                              Full service name as AWS reports it (e.g.,
+                              "com.amazonaws.us-east-2.s3").
+                          routeTables:
+                            type: array
+                            description: |
+                              Route tables a Gateway endpoint adds its prefix list
+                              route to, by key as in routeTables.externalNames
+                              ("public", "private-{az}", "{tier}-{key}").
+                            maxItems: 200
+                            x-kubernetes-list-type: set
+                            items:
+                              type: string
+                          subnets:
+                            type: array
+                            description: |
+                              Subnets the endpoint has a network interface in: names of
+                              listed subnets, or "{tier}-{az}" with subnetLayout.
+                            maxItems: 200
+                            x-kubernetes-list-type: set
+                            items:
+                              type: string
+                          securityGroupIds:
+                            type: array
+                            description: |
+                              Security groups of an Interface endpoint. They are
+                              associated after the endpoint is created, and AWS gives a
+                              new endpoint the VPC's default security group: remove that
+                              one yourself if the endpoint should not have it.
+                            maxItems: 50
+                            x-kubernetes-list-type: set
+                            items:
+                              type: string
+                              pattern: "^sg-[0-9a-z]+$"
+                          privateDnsEnabled:
+                            type: boolean
+                            description: |
+                              Whether the service's own DNS name resolves to an
+                              Interface endpoint inside the VPC. Omitted, a new
+                              endpoint has it off.
+                          externalName:
+                            type: string
+                            description: |
+                              VPC endpoint ID to adopt (e.g., vpce-0123456789abcdef0).
+                              When set, Crossplane imports the existing endpoint and its
+                              associations instead of creating new ones.
+                          managementPolicies:
+                            type: array
+                            description: |
+                              Management operations for this endpoint and its
+                              associations. Overrides top-level if set.
+                            items:
+                              type: string
+                              enum:
+                              - "*"
+                              - Create
+                              - Observe
+                              - Update
+                              - Delete
+                              - LateInitialize
+                          forProvider:
+                            type: object
+                            description: |
+                              Pass-through for this endpoint's forProvider fields, such
+                              as policy, ipAddressType and dnsOptions. Each key replaces
+                              the template's whole value for that key: tags is the
+                              complete tag set (nothing is stamped; {} for no tags).
+                            x-kubernetes-preserve-unknown-fields: true
 
                     # Network-specific tags
                     tags:

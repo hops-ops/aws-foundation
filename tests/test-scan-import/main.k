@@ -1,3 +1,4 @@
+import json
 import models.io.upbound.dev.meta.v1alpha1 as metav1alpha1
 
 # =============================================================================
@@ -13,7 +14,8 @@ import models.io.upbound.dev.meta.v1alpha1 as metav1alpha1
 # validate is False: every test here renders a child XR with fields that only
 # the next child package releases have (Organization spec.accounts,
 # IdentityCenter assignments, IPAM scopes[].forProvider, RAMShare
-# externalName/forProvider). Set it to True once those are dependencies.
+# externalName/forProvider, Network additionalFlowLogs and vpcEndpoints). Set it
+# to True once those are dependencies.
 # Keys in parentheses are JMESPath expressions.
 
 _composition = "apis/foundations/composition.yaml"
@@ -154,6 +156,100 @@ _network_entry = {
 # One block of the Network spec: exactly the entry's block, no key more.
 _same = lambda block: {str:} -> any {
     block | {"(length(keys(@)))" = len(block)}
+}
+
+# A field of the rendered spec, compared whole: every nested key and no other.
+# (An assertion written as a block accepts further keys below its first level.)
+_exactly = lambda field: str, value: any -> {str:} {
+    {"(to_string(${field}) == to_string(`${json.encode(value)}`))" = True}
+}
+
+# A VPC with every shape beyond the subnet layout: a secondary range, route
+# tables shared by key, one that no subnet uses, static routes, a table without
+# default routes, a transit gateway attachment, a second and third flow log, and
+# VPC endpoints. Fields with a schema default are stated, so that the Network
+# gets the entry's own JSON.
+_shapes = {
+    vpc = {
+        cidr = "10.60.0.0/16"
+        externalName = "vpc-0123456789abcdef0"
+        secondaryCidrs = [
+            {name = "pods", cidr = "100.64.0.0/16", externalName = "vpc-cidr-assoc-0123456789abcdef0"}
+            {name = "burst", ipamPoolId = "ipam-pool-0aaa111bbb222ccc3", netmaskLength = 20}
+        ]
+        forProvider = {tags = {}}
+    }
+    subnets = [
+        {name = "shapes-app-a", externalName = "subnet-0222222222222222a", cidr = "10.60.16.0/20", availabilityZone = "a", public = False, routeTable = "app", forProvider = {tags = {}}}
+        {name = "shapes-app-b", externalName = "subnet-0333333333333333b", cidr = "10.60.32.0/20", availabilityZone = "b", public = False, routeTable = "app", forProvider = {tags = {}}}
+        # A key that YAML would read as a number.
+        {name = "shapes-db-a", externalName = "subnet-0444444444444444a", cidr = "10.60.48.0/24", availabilityZone = "a", public = False, routeTable = "007", forProvider = {tags = {}}}
+        {name = "shapes-pods-b", externalName = "subnet-0555555555555555b", cidr = "100.64.0.0/18", availabilityZone = "b", public = False, forProvider = {tags = {}}}
+    ]
+    routeTables = {
+        additionalKeys = ["private-0ccccccccccccccc2", "public"]
+        managementPolicies = ["Observe"]
+        externalNames = {"private-app" = "rtb-0bbbbbbbbbbbbbbb1", "private-007" = "rtb-0ccccccccccccccc2"}
+        associationExternalNames = {"shapes-app-a" = "rtbassoc-0bbbb22222222222a"}
+        forProvider = {"private-app" = {tags = {Name = "app: shared"}}, "private-007" = {tags = {}}}
+        routes = {
+            "private-app" = [
+                {destination = "10.0.0.0/8", target = "tgw-0123456789abcdef0", externalName = "rtb-0bbbbbbbbbbbbbbb1_10.0.0.0/8"}
+                {destination = "2600:1f16:def::/56", target = "pcx-0123456789abcdef0"}
+                {destination = "::/0", forProvider = {vpcEndpointIdRef = {name = "inspection"}}}
+            ]
+            "private-0ccccccccccccccc2" = [{destination = "pl-0123456789abcdef0", target = "eni-0123456789abcdef0"}]
+        }
+        defaultRoutes = {"private-007" = False, "private-0ccccccccccccccc2" = True}
+    }
+    transitGateway = {
+        enabled = True
+        externalName = "tgw-attach-0123456789abcdef0"
+        config = {tgwId = "tgw-0123456789abcdef0", routeTablePropagation = False}
+        forProvider = {subnetIdRefs = [{name = "shapes-app-a"}], tags = {}}
+    }
+    additionalFlowLogs = [
+        {
+            name = "rejected"
+            externalName = "fl-0123456789abcdef1"
+            managementPolicies = ["Observe"]
+            config = {
+                destination = "cloudwatch"
+                logDestinationArn = "arn:aws:logs:us-east-2:111111111111:log-group:rejected"
+                iamRoleArn = "arn:aws:iam::111111111111:role/flow-logs"
+                trafficType = "REJECT"
+            }
+            forProvider = {maxAggregationInterval = 60, logFormat = "$" + "{version} $" + "{vpc-id}", tags = {Name = "rejected: 60s"}}
+        }
+        {
+            name = "stream"
+            externalName = "fl-0123456789abcdef2"
+            config = {destination = "kinesis-data-firehose", logDestinationArn = "arn:aws:firehose:us-east-2:111111111111:deliverystream/flow-logs", trafficType = "ALL"}
+            forProvider = {tags = {}}
+        }
+    ]
+    vpcEndpoints = [
+        {
+            name = "s3"
+            type = "Gateway"
+            serviceName = "com.amazonaws.us-east-2.s3"
+            externalName = "vpce-0123456789abcdef0"
+            routeTables = ["private-app", "private-0ccccccccccccccc2"]
+            forProvider = {policy = "{\"Version\":\"2008-10-17\",\"Statement\":[]}", tags = {}}
+        }
+        {
+            name = "ecr-api"
+            type = "Interface"
+            serviceName = "com.amazonaws.us-east-2.ecr.api"
+            externalName = "vpce-0123456789abcdef1"
+            managementPolicies = ["Observe"]
+            subnets = ["shapes-app-a", "shapes-app-b"]
+            securityGroupIds = ["sg-0123456789abcdef0"]
+            # Off, as in AWS.
+            privateDnsEnabled = False
+            forProvider = {ipAddressType = "ipv4", tags = {Name = "ecr-api"}}
+        }
+    ]
 }
 
 _policy_content = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"DenyLeave\",\"Effect\":\"Deny\",\"Action\":\"organizations:LeaveOrganization\",\"Resource\":\"*\"}]}"
@@ -1391,6 +1487,93 @@ _items = [
                         }
                         tags = {Stage = "", Team = "platform", Owner = "ops"}
                     }
+                }
+            ]
+        }
+    }
+
+    # =========================================================================
+    # Networks: the shapes a subnet layout cannot describe
+    # =========================================================================
+    # Each block on its own, in a network that states nothing else: the Network
+    # carries that block unchanged and no other.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-network-passes-on-each-shape-alone"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "alone"
+                spec = {
+                    networks = [{name = field.lower(), region = "us-east-2", "${field}" = block} for field, block in _shapes]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "alone-" + field.lower()
+                    spec = {
+                        # managementPolicies, providerConfigRef, region, labels, tags and the block
+                        "(length(keys(@)))" = 6
+                    } | _exactly(field, block)
+                }
+                for field, block in _shapes
+            ]
+        }
+    }
+
+    # All of them in one network. networkDefaults completes flowLogs as before and
+    # adds nothing to the lists, which are the network's alone.
+    metav1alpha1.CompositionTest{
+        metadata.name = "test-network-passes-on-all-shapes-together"
+        spec = {
+            compositionPath = _composition
+            xrdPath = _xrd
+            timeoutSeconds = 120
+            validate = False
+            xr = {
+                apiVersion = "aws.hops.ops.com.ai/v1alpha1"
+                kind = "Foundation"
+                metadata.name = "acme"
+                spec = {
+                    managementPolicies = ["Observe"]
+                    networkDefaults.flowLogs = {enabled = True, config = {destination = "s3", logDestinationArn = "arn:aws:s3:::logs"}}
+                    networks = [
+                        {name = "shapes", region = "us-east-2"} | _shapes
+                        {name = "plain", region = "us-east-2", vpc = {cidr = "10.61.0.0/16"}}
+                    ]
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "acme-shapes"
+                    spec = {
+                        # managementPolicies, providerConfigRef, region, labels, tags,
+                        # flowLogs and the six blocks
+                        "(length(keys(@)))" = 12
+                        managementPolicies = ["Observe"]
+                        flowLogs = {enabled = True, config = {destination = "s3", logDestinationArn = "arn:aws:s3:::logs"}}
+                        **_exactly("vpc", _shapes.vpc)
+                        **_exactly("subnets", _shapes.subnets)
+                        **_exactly("routeTables", _shapes.routeTables)
+                        **_exactly("transitGateway", _shapes.transitGateway)
+                        **_exactly("additionalFlowLogs", _shapes.additionalFlowLogs)
+                        **_exactly("vpcEndpoints", _shapes.vpcEndpoints)
+                    }
+                }
+                {
+                    apiVersion = _child
+                    kind = "Network"
+                    metadata.name = "acme-plain"
+                    # managementPolicies, providerConfigRef, region, labels, tags, vpc and flowLogs
+                    spec = {"(length(keys(@)))" = 7}
                 }
             ]
         }
