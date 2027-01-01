@@ -1,0 +1,38 @@
+# Import a RAM share that is shared with IAM identities and a service
+# =================================================================
+# Shares can name more than accounts, OUs and the organization. An IAM role or
+# user is given by arn, a service by its service principal in id; both are
+# passed to the RAMShare as given (needs an aws-ram-share release that has the
+# types iamRole, iamUser and service).
+
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: Foundation
+metadata:
+  name: acme
+  namespace: default
+spec:
+  managementPolicies: ["Observe"]
+  region: us-east-1
+
+  ramShares:
+    - name: private-ca
+      externalName: arn:aws:ram:us-east-1:222222222222:resource-share/3e4f5a6b-7c8d-4e9f-a0b1-c2d3e4f5a6b7
+      shareName: "Private CA"
+      providerConfigRef:
+        name: security
+        kind: ProviderConfig
+      forProvider:
+        tags: {}
+      resources:
+        - name: root-ca
+          arn: arn:aws:acm-pca:us-east-1:222222222222:certificate-authority/0f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b
+      principals:
+        - name: cert-issuer
+          type: iamRole
+          arn: arn:aws:iam::333333333333:role/pki/cert-issuer
+        - name: alice
+          type: iamUser
+          arn: arn:aws:iam::333333333333:user/alice
+        - name: pca-connector-ad
+          type: service
+          id: pca-connector-ad.amazonaws.com

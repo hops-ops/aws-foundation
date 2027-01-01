@@ -3,8 +3,8 @@
 #
 # IPAM XRD
 # ========
-# Creates the aws-ipam XRD with pools.
-# Foundation pool structure matches IPAM XRD directly - just pass through.
+# Creates the aws-ipam XRD with scopes and pools.
+# Foundation scope and pool structure matches IPAM XRD directly - just pass through.
 
 {{- if $state.foundation.ipam.render }}
 {{- $ipam := $state.foundation.ipam }}
@@ -24,8 +24,8 @@ metadata:
 spec:
   managementPolicies: {{ toJson $ipam.managementPolicies }}
   providerConfigRef:
-    name: {{ $ipam.providerConfig.name }}
-    kind: {{ $ipam.providerConfig.kind }}
+    name: {{ $ipam.providerConfig.name | toJson }}
+    kind: {{ $ipam.providerConfig.kind | toJson }}
   labels: {{ $state.foundation.labels | toJson }}
   {{- if $ipam.externalName }}
   externalName: {{ $ipam.externalName }}
@@ -37,6 +37,10 @@ spec:
   region: {{ $ipam.region }}
   {{- if gt (len $ipam.operatingRegions) 0 }}
   operatingRegions: {{ toJson $ipam.operatingRegions }}
+  {{- end }}
+  {{- if gt (len $ipam.scopes) 0 }}
+  scopes:
+    {{- toYaml $ipam.scopes | nindent 4 }}
   {{- end }}
   {{- if $hasAnyPools }}
   pools:

@@ -65,7 +65,6 @@ spec:
         - servicePrincipal: ipam.amazonaws.com
           account: shared-services  # Reference by name!
       ipam:
-        delegatedAdminAccount: shared-services  # Reference by name!
         pools:
           ipv4:
             - name: prod-vpc

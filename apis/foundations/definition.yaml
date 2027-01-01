@@ -93,6 +93,31 @@ spec:
                     type: string
                     description: Namespace where the member account ProviderConfigs will be created. Defaults to "default".
                     default: "default"
+                  roleName:
+                    type: string
+                    description: |
+                      Name of the IAM role each member account ProviderConfig assumes in its
+                      account (with its path, if it has one). Defaults to OrganizationAccountAccessRole,
+                      which AWS creates in accounts created via Organizations; an account that
+                      joined by invitation has it only if someone created it. accounts[].roleName
+                      overrides it for one account.
+                    default: OrganizationAccountAccessRole
+                  credentials:
+                    type: object
+                    description: |
+                      The credentials each member account ProviderConfig starts from, before it
+                      assumes the role: the ProviderConfig's spec.credentials, passed through as
+                      given. Defaults to {source: PodIdentity}, which only works on EKS. Elsewhere
+                      state another source with what it needs, e.g. source: Secret with
+                      secretRef: {namespace, name, key}.
+                    properties:
+                      source:
+                        type: string
+                        description: Source of the provider credentials.
+                        enum: [None, Secret, IRSA, WebIdentity, PodIdentity, Upbound]
+                    required:
+                      - source
+                    x-kubernetes-preserve-unknown-fields: true
 
               tags:
                 type: object
@@ -106,8 +131,24 @@ spec:
               # =============================================================================
               organization:
                 type: object
-                description: AWS Organization configuration. Passed to Organization XRD.
+                description: |
+                  AWS Organization configuration. Passed to Organization XRD:
+                  externalName, managementPolicies, awsServiceAccessPrincipals,
+                  featureSet and enabledPolicyTypes.
                 x-kubernetes-preserve-unknown-fields: true
+                properties:
+                  featureSet:
+                    type: string
+                    description: Feature set of the organization, ALL (the Organization XRD's default) or CONSOLIDATED_BILLING.
+                  enabledPolicyTypes:
+                    type: array
+                    description: |
+                      Policy types enabled in the organization root, exactly as listed.
+                      An empty list enables none. When absent, the Organization XRD's
+                      defaults apply (SERVICE_CONTROL_POLICY, TAG_POLICY, BACKUP_POLICY,
+                      AISERVICES_OPT_OUT_POLICY).
+                    items:
+                      type: string
 
               organizationalUnits:
                 type: array
@@ -124,11 +165,20 @@ spec:
                       type: string
                       description: OU path (e.g., Security, Workloads/Prod).
                       pattern: ^[a-zA-Z0-9-]+(/[a-zA-Z0-9-]+)*$
+                    forProvider:
+                      type: object
+                      description: |
+                        Passed to the Organization XRD: overrides any forProvider field on the
+                        OrganizationalUnit resource (tags replaces the whole tag set). Use it to
+                        import an OU as it is: `name` when the AWS name is not the last path
+                        segment (e.g. it contains spaces), `tags` for its exact tags ({} for none).
+                      x-kubernetes-preserve-unknown-fields: true
 
               accounts:
                 type: array
                 description: |
-                  AWS accounts to create. Each account is placed in an OU and can be
+                  AWS accounts to create or import. Each account is placed in an OU (set `ou`)
+                  or directly under the organization root (omit `ou`), and can be
                   referenced by name in permission sets and delegated administrators.
                 items:
                   type: object
@@ -149,7 +199,23 @@ spec:
                       type: string
                       description: |
                         OU path where account will be placed (e.g., Workloads/Prod).
-                        Must match a path in organizationalUnits.
+                        Must match a path in organizationalUnits; an account whose ou matches
+                        no declared path is not passed to the Organization at all.
+                        Omit (or leave empty) to place the account directly under the
+                        organization root, e.g. an existing account that was never moved into an OU.
+                    roleName:
+                      type: string
+                      description: |
+                        Name of the IAM role this account's ProviderConfig assumes.
+                        Defaults to memberAccountsProviderConfigs.roleName.
+                    forProvider:
+                      type: object
+                      description: |
+                        Passed through the Organization XRD to the Account XRD: overrides any
+                        forProvider field on the organizations Account resource (tags replaces the
+                        whole tag set). Use it to import an account as it is: `name` for its AWS
+                        account name (default: the name above), `tags` for its exact tags ({} for none).
+                      x-kubernetes-preserve-unknown-fields: true
 
               delegatedAdministrators:
                 type: array
@@ -158,7 +224,6 @@ spec:
                   type: object
                   required:
                   - servicePrincipal
-                  - account
                   x-kubernetes-preserve-unknown-fields: true
                   properties:
                     servicePrincipal:
@@ -166,14 +231,110 @@ spec:
                       description: AWS service principal (e.g., sso.amazonaws.com).
                     account:
                       type: string
-                      description: Account name from spec.accounts[].name.
+                      description: |
+                        Account name from spec.accounts[].name. One of account or accountId
+                        is required (the Organization composition fails otherwise).
+                    accountId:
+                      type: string
+                      description: |
+                        AWS account ID of the delegated administrator (e.g., 123456789012), for
+                        an account that is not in spec.accounts. Takes precedence over account.
+                      pattern: ^[0-9]{12}$
+
+              policies:
+                type: array
+                description: |
+                  Organization policies (service control policies and the other policy types)
+                  and what each is attached to. Passed to the Organization XRD as given;
+                  attachments name organizationalUnits[].path and accounts[].name of this Foundation. Policies and attachments are rendered once the
+                  organization root is observed; an attachment once its policy ID and target ID
+                  are known (stated as externalName, or observed after creation).
+                  The policy type must be in organization.enabledPolicyTypes to be attached.
+                items:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                      description: |
+                        Key of the policy: names the resources (policy-<name>) and is the policy's
+                        name in AWS unless forProvider.name states another.
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      maxLength: 63
+                    externalName:
+                      type: string
+                      description: |
+                        AWS policy ID to adopt (e.g., p-abcd1234).
+                        When set, Crossplane imports the existing policy instead of creating a new one.
+                    managementPolicies:
+                      type: array
+                      description: Management policies for this policy and its attachments. Overrides top-level if set.
+                      items:
+                        type: string
+                        enum:
+                          - "*"
+                          - Create
+                          - Observe
+                          - Update
+                          - Delete
+                          - LateInitialize
+                    type:
+                      type: string
+                      description: |
+                        Policy type: SERVICE_CONTROL_POLICY (default), RESOURCE_CONTROL_POLICY, TAG_POLICY,
+                        BACKUP_POLICY, AISERVICES_OPT_OUT_POLICY, ... Cannot be changed after creation.
+                    content:
+                      type: string
+                      description: |
+                        The policy document, as JSON text. The provider compares it with AWS by
+                        meaning (whitespace and key order do not count); it is rendered as written.
+                    forProvider:
+                      type: object
+                      description: |
+                        Override any forProvider field on the Policy resource.
+                        Keys here overwrite template defaults (tags replaces the whole tag set).
+                        Use it to import a policy as it is: `name` for its AWS name (default: the
+                        name above), `description`, and `tags` for its exact tags ({} for none).
+                      x-kubernetes-preserve-unknown-fields: true
+                    attachments:
+                      type: object
+                      description: What the policy is attached to. Each entry renders one PolicyAttachment.
+                      properties:
+                        root:
+                          type: boolean
+                          description: Attach to the organization root.
+                        organizationalUnits:
+                          type: array
+                          description: Paths from organizationalUnits[].path.
+                          items:
+                            type: string
+                        accounts:
+                          type: array
+                          description: Names from accounts[].name.
+                          items:
+                            type: string
+                        targetIds:
+                          type: array
+                          description: |
+                            IDs of targets this Foundation does not declare: a root (r-...),
+                            an organizational unit (ou-...) or an account (12 digits).
+                          items:
+                            type: string
+                            pattern: ^(r-[0-9a-z]{4,32}|ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}|[0-9]{12})$
+                  required:
+                    - name
+                    - content
 
               # =============================================================================
               # Identity Center - passed to aws-identity-center XRD
               # =============================================================================
               identityCenter:
                 type: object
-                description: AWS IAM Identity Center configuration. Passed to IdentityCenter XRD.
+                description: |
+                  AWS IAM Identity Center configuration. Passed to IdentityCenter XRD.
+                  groups, users and permissionSets are passed through as given: every
+                  field of the IdentityCenter XRD can be set on them (forProvider, tags,
+                  externalName, managementPolicies, permissionsBoundary, ...). Only
+                  account names are rewritten to account IDs.
                 x-kubernetes-preserve-unknown-fields: true
                 properties:
                   enabled:
@@ -185,15 +346,25 @@ spec:
                   identityStoreId:
                     type: string
                     description: Identity Store ID (required when enabled).
-                  providerConfig:
-                    type: string
-                    description: Override AWS provider config for Identity Center.
+                  providerConfigRef:
+                    type: object
+                    description: AWS provider config for Identity Center. Defaults to spec.providerConfigRef.
+                    properties:
+                      name:
+                        type: string
+                        description: Provider config name.
+                      kind:
+                        type: string
+                        description: Provider config kind. Defaults to the kind of spec.providerConfigRef.
                   instanceArn:
                     type: string
                     description: Existing Identity Center instance ARN.
                   sessionDuration:
                     type: string
                     description: Default session duration (ISO8601). Defaults to PT1H.
+                  relayState:
+                    type: string
+                    description: Default relay state for permission sets. Passed on when instanceArn is set.
                   groups:
                     type: array
                     description: Identity Store groups. Passed to IdentityCenter XRD.
@@ -268,6 +439,39 @@ spec:
                           description: Local user names to assign this permission set to.
                           items:
                             type: string
+                        assignments:
+                          type: array
+                          description: |
+                            Individual account assignments, for what assignToAccounts x
+                            assignToGroups/assignToUsers cannot express: assignments that
+                            are not a full grid, and assignments to a principal by ID (for
+                            example a group synced from an external identity provider).
+                          items:
+                            type: object
+                            required:
+                            - accountId
+                            x-kubernetes-preserve-unknown-fields: true
+                            properties:
+                              accountId:
+                                type: string
+                                description: |
+                                  Account ID, or an account name from spec.accounts[].name
+                                  (Foundation resolves it to the account ID).
+                              principal:
+                                type: object
+                                description: Set name for a group or user in this spec, or id for any other principal.
+                                properties:
+                                  type:
+                                    type: string
+                                    enum:
+                                    - USER
+                                    - GROUP
+                                  id:
+                                    type: string
+                                    description: Identity Store ID of the principal.
+                                  name:
+                                    type: string
+                                    description: Group name or username from this spec.
 
               # =============================================================================
               # IPAM - passed to aws-ipam XRD
@@ -282,9 +486,20 @@ spec:
                   enabled:
                     type: boolean
                     description: Enable IPAM. Defaults to true if pools are defined.
-                  providerConfig:
-                    type: string
-                    description: Override AWS provider config for IPAM.
+                  providerConfigRef:
+                    type: object
+                    description: |
+                      AWS provider config for the IPAM and its pools. Defaults to
+                      spec.providerConfigRef. Set it to the delegated IPAM administrator
+                      account's ProviderConfig to host the IPAM there.
+                    properties:
+                      name:
+                        type: string
+                        description: Provider config name. Defaults to spec.providerConfigRef.name.
+                      kind:
+                        type: string
+                        description: Provider config kind. Defaults to spec.providerConfigRef.kind.
+                        enum: [ProviderConfig, ClusterProviderConfig]
                   region:
                     type: string
                     description: AWS region hosting the IPAM instance.
@@ -315,6 +530,21 @@ spec:
                       - Update
                       - Delete
                       - LateInitialize
+                  scopes:
+                    type: array
+                    description: |
+                      Custom IPAM scopes. Structure matches IPAM XRD directly
+                      (name, externalName, description, tags, forProvider).
+                      Pools select one with scopeRef.
+                    items:
+                      type: object
+                      required:
+                      - name
+                      x-kubernetes-preserve-unknown-fields: true
+                      properties:
+                        name:
+                          type: string
+                          description: Scope name, referenced by pools via scopeRef.
                   pools:
                     type: object
                     description: |
@@ -483,6 +713,117 @@ spec:
                             netmaskLength:
                               type: integer
                               default: 56
+                        # ipv6Gua and resourcePlanning: the Network XRD's own schema, passed through as given
+                        ipv6Gua:
+                          type: object
+                          description: IPv6 global unicast address (GUA) VPC allocation from IPAM.
+                          x-kubernetes-validations:
+                          - rule: "!has(self.enabled) || !self.enabled || (has(self.poolId) && self.poolId != '')"
+                            message: poolId is required when ipv6Gua.enabled is true.
+                          properties:
+                            enabled:
+                              type: boolean
+                              description: Enable IPv6 GUA CIDR allocation from a regional IPAM pool.
+                              default: false
+                            poolId:
+                              type: string
+                              description: Regional Amazon-provided or BYOIP IPv6 IPAM pool ID.
+                            netmaskLength:
+                              type: integer
+                              description: Netmask length allocated to the VPC (typically /56).
+                              default: 56
+                        resourcePlanning:
+                          type: object
+                          description: |
+                            Create VPC resource-planning pools in the IPAM administrator
+                            account and allocate layout subnets from them. The VPC must
+                            receive its address space from the corresponding regional pool.
+                          properties:
+                            providerConfigRef:
+                              type: object
+                              description: AWS ProviderConfig for the IPAM administrator account.
+                              properties:
+                                name:
+                                  type: string
+                                  description: Name of the IPAM administrator ProviderConfig.
+                                  default: default
+                                kind:
+                                  type: string
+                                  description: Kind of the provider config reference.
+                                  default: ProviderConfig
+                            managementPolicies:
+                              type: array
+                              description: Management operations for resource-planning pools.
+                              items:
+                                type: string
+                                enum:
+                                - "*"
+                                - Create
+                                - Observe
+                                - Update
+                                - Delete
+                                - LateInitialize
+                            ipv4:
+                              type: object
+                              description: IPv4 VPC resource-planning pool configuration.
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Create an IPv4 planning pool sourced from this VPC.
+                                  default: false
+                                scopeId:
+                                  type: string
+                                  description: Private IPAM scope ID in the IPAM administrator account.
+                                externalName:
+                                  type: string
+                                  description: Existing IPv4 VPC resource-planning pool ID to import.
+                                cidrExternalName:
+                                  type: string
+                                  description: |
+                                    External name of the VPC CIDR already provisioned
+                                    to that pool, to import it: "<cidr>_<pool id>".
+                                forProvider:
+                                  type: object
+                                  description: |
+                                    Pass-through for the IPv4 planning pool's forProvider
+                                    fields. Each key replaces the template's whole value for
+                                    that key: tags is the complete tag set (nothing is
+                                    stamped; {} for no tags).
+                                  x-kubernetes-preserve-unknown-fields: true
+                            ipv6:
+                              type: object
+                              description: IPv6 VPC resource-planning pool configuration.
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Create an IPv6 planning pool sourced from this VPC.
+                                  default: false
+                                scopeId:
+                                  type: string
+                                  description: IPAM scope ID containing the regional IPv6 source pool.
+                                externalName:
+                                  type: string
+                                  description: Existing IPv6 VPC resource-planning pool ID to import.
+                                cidrExternalName:
+                                  type: string
+                                  description: |
+                                    External name of the VPC CIDR already provisioned
+                                    to that pool, to import it: "<cidr>_<pool id>".
+                                forProvider:
+                                  type: object
+                                  description: |
+                                    Pass-through for the IPv6 planning pool's forProvider
+                                    fields. Each key replaces the template's whole value for
+                                    that key: tags is the complete tag set (nothing is
+                                    stamped; {} for no tags).
+                                  x-kubernetes-preserve-unknown-fields: true
+                                publicIpSource:
+                                  type: string
+                                  description: Public IPv6 source inherited from the regional GUA pool.
+                                  enum:
+                                  - amazon
+                                  - byoip
+                                  default: amazon
 
                     # Manual VPC CIDR (alternative to IPAM)
                     vpc:
@@ -499,6 +840,115 @@ spec:
                       type: object
                       description: Subnet layout overrides for this network.
                       x-kubernetes-preserve-unknown-fields: true
+
+                    # Explicit subnets: the Network XRD's own schema, passed through as given
+                    subnets:
+                      type: array
+                      description: |
+                        Subnet definitions. Optional when using networkAllocations.
+                        When using networkAllocations, subnets are auto-generated based on
+                        the allocation config (AZs, public/private settings).
+                      items:
+                        type: object
+                        required:
+                        - name
+                        - availabilityZone
+                        x-kubernetes-validations:
+                        - rule: "!(has(self.cidr) && has(self.ipv6) && has(self.ipv6.native) && self.ipv6.native)"
+                          message: an IPv6-only subnet (ipv6.native) has no cidr.
+                        properties:
+                          name:
+                            type: string
+                            description: Subnet name (e.g., "public-a", "private-b").
+                          externalName:
+                            type: string
+                            description: |
+                              Subnet ID to adopt (e.g., subnet-0123456789abcdef0).
+                              When set, Crossplane imports the existing subnet instead of creating a new one.
+                          managementPolicies:
+                            type: array
+                            description: Management operations for this subnet. Overrides top-level if set.
+                            items:
+                              type: string
+                              enum:
+                              - "*"
+                              - Create
+                              - Observe
+                              - Update
+                              - Delete
+                              - LateInitialize
+                          cidr:
+                            type: string
+                            description: |
+                              IPv4 CIDR block for the subnet.
+                              Optional when using networkAllocations.ipv4. A listed
+                              subnet with neither a cidr nor ipv6.native is not rendered.
+                          availabilityZone:
+                            type: string
+                            description: Availability zone suffix (a, b, c) or full AZ name.
+                          public:
+                            type: boolean
+                            description: Whether this is a public subnet (maps public IP on launch).
+                            default: false
+                          routeTable:
+                            type: string
+                            description: |
+                              Key of the route table this subnet uses. Subnets of one
+                              tier that state the same key share a table. Omitted, a
+                              private subnet uses its zone's table (the key is the
+                              zone suffix) and public subnets share one table.
+                              In the routeTables maps the table is "private-{key}" or
+                              "public-{key}".
+                              With HighlyAvailable NAT a private table uses the NAT
+                              gateway of the zone it is named after, else that of the
+                              first listed subnet that states the key.
+                            maxLength: 63
+                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                          ipv6:
+                            type: object
+                            description: |
+                              Optional IPv6 configuration for this subnet. A subnet
+                              has one IPv6 /64: ulaCidr when set, else amazonProvidedCidr.
+                              It is rendered as written, so spell it the way EC2
+                              reports it (e.g. "2600:1f18:abc::/64", not "...:abc:0::/64").
+                            x-kubernetes-validations:
+                            - rule: "!has(self.native) || !self.native || has(self.ulaCidr) || has(self.amazonProvidedCidr)"
+                              message: an IPv6-only subnet (native) needs its /64 in ulaCidr or amazonProvidedCidr.
+                            properties:
+                              native:
+                                type: boolean
+                                description: |
+                                  Whether the subnet is IPv6-only (AWS: Ipv6Native). It
+                                  has a /64 and no cidr, and AWS fixes this at creation.
+                                  It never maps a public IPv4 address, holds a NAT
+                                  gateway or is in the transit gateway attachment, and
+                                  its route table has the Network's 0.0.0.0/0 route only
+                                  if a subnet with a cidr uses that table too.
+                              ulaCidr:
+                                type: string
+                                description: |
+                                  ULA IPv6 CIDR block for this subnet (/64).
+                                  Required for manual dual-stack configuration.
+                              amazonProvidedCidr:
+                                type: string
+                                description: |
+                                  Amazon-provided IPv6 CIDR block for this subnet (/64).
+                                  Set after VPC gets Amazon-provided IPv6.
+                              assignAddressOnCreation:
+                                type: boolean
+                                description: |
+                                  Whether network interfaces created in this subnet
+                                  get an IPv6 address. Only used when a CIDR above is
+                                  set; omitted means true.
+                          forProvider:
+                            type: object
+                            description: |
+                              Pass-through for this subnet's forProvider fields. Each key
+                              replaces the template's whole value for that key: tags is the
+                              complete tag set (nothing is stamped; {} for no tags).
+                              mapPublicIpOnLaunch states the subnet's own setting;
+                              omitted, it follows public.
+                            x-kubernetes-preserve-unknown-fields: true
 
                     # NAT (merged with networkDefaults.nat)
                     nat:
@@ -539,6 +989,10 @@ spec:
                             tgwId:
                               type: string
                               description: Existing Transit Gateway ID.
+                            # No default here: the Network's own (true) applies.
+                            routeTablePropagation:
+                              type: boolean
+                              description: Enable route table propagation. Omitted means true.
 
                     # Flow logs
                     flowLogs:
@@ -546,12 +1000,210 @@ spec:
                       description: VPC Flow Logs configuration overrides.
                       x-kubernetes-preserve-unknown-fields: true
 
+                    # additionalFlowLogs and vpcEndpoints: the Network XRD's own schema, passed through as given
+                    additionalFlowLogs:
+                      type: array
+                      description: |
+                        Flow logs of the VPC next to flowLogs, e.g. a second destination
+                        or traffic type. Each item is one flow log: there is no enabled.
+                      maxItems: 50
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                      - name
+                      items:
+                        type: object
+                        required:
+                        - name
+                        - config
+                        properties:
+                          name:
+                            type: string
+                            description: |
+                              Key of this flow log; its resource is named
+                              "{network}-flow-log-{name}".
+                            maxLength: 63
+                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                          externalName:
+                            type: string
+                            description: |
+                              Flow log ID to adopt (e.g., fl-0123456789abcdef0).
+                              When set, Crossplane imports the existing flow log instead of creating a new one.
+                          managementPolicies:
+                            type: array
+                            description: Management operations for this flow log. Overrides top-level if set.
+                            items:
+                              type: string
+                              enum:
+                              - "*"
+                              - Create
+                              - Observe
+                              - Update
+                              - Delete
+                              - LateInitialize
+                          forProvider:
+                            type: object
+                            description: |
+                              Pass-through for this flow log's forProvider fields, such
+                              as maxAggregationInterval (600 when omitted) and
+                              logFormat. Each key replaces the template's whole value
+                              for that key: tags is the complete tag set (nothing is
+                              stamped; {} for no tags).
+                            x-kubernetes-preserve-unknown-fields: true
+                          config:
+                            type: object
+                            required:
+                            - logDestinationArn
+                            properties:
+                              destination:
+                                type: string
+                                description: Log destination type.
+                                enum:
+                                - cloudwatch
+                                - s3
+                                - kinesis-data-firehose
+                                default: cloudwatch
+                              logDestinationArn:
+                                type: string
+                                description: |
+                                  ARN of CloudWatch Logs group, S3 bucket or
+                                  Firehose delivery stream.
+                                minLength: 1
+                              iamRoleArn:
+                                type: string
+                                description: |
+                                  IAM role ARN for CloudWatch or cross-account
+                                  Firehose delivery. Not used with s3.
+                              trafficType:
+                                type: string
+                                description: Traffic type to capture.
+                                enum:
+                                - ALL
+                                - ACCEPT
+                                - REJECT
+                                default: ALL
+
+                    vpcEndpoints:
+                      type: array
+                      description: VPC endpoints of the Network.
+                      maxItems: 200
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                      - name
+                      items:
+                        type: object
+                        required:
+                        - name
+                        - serviceName
+                        x-kubernetes-validations:
+                        - rule: "self.type == 'Gateway' || !has(self.routeTables)"
+                          message: only a Gateway endpoint has routeTables.
+                        - rule: "self.type != 'Gateway' || !(has(self.subnets) || has(self.securityGroupIds))"
+                          message: a Gateway endpoint has no subnets and no securityGroupIds.
+                        properties:
+                          name:
+                            type: string
+                            description: |
+                              Key of this endpoint; its resource is named
+                              "{network}-endpoint-{name}".
+                            maxLength: 63
+                            pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                          type:
+                            type: string
+                            description: Endpoint type.
+                            enum:
+                            - Gateway
+                            - Interface
+                            - GatewayLoadBalancer
+                            default: Gateway
+                          serviceName:
+                            type: string
+                            description: |
+                              Full service name as AWS reports it (e.g.,
+                              "com.amazonaws.us-east-2.s3").
+                          routeTables:
+                            type: array
+                            description: |
+                              Route tables a Gateway endpoint adds its prefix list
+                              route to, by key as in routeTables.externalNames
+                              ("public", "private-{az}", "{tier}-{key}").
+                            maxItems: 200
+                            x-kubernetes-list-type: set
+                            items:
+                              type: string
+                          subnets:
+                            type: array
+                            description: |
+                              Subnets the endpoint has a network interface in: names of
+                              listed subnets, or "{tier}-{az}" with subnetLayout.
+                            maxItems: 200
+                            x-kubernetes-list-type: set
+                            items:
+                              type: string
+                          securityGroupIds:
+                            type: array
+                            description: |
+                              Security groups of an Interface endpoint. They are
+                              associated after the endpoint is created, and AWS gives a
+                              new endpoint the VPC's default security group: remove that
+                              one yourself if the endpoint should not have it. The
+                              Network never replaces it (replaceDefaultAssociation is
+                              always false).
+                            maxItems: 50
+                            x-kubernetes-list-type: set
+                            items:
+                              type: string
+                              pattern: "^sg-[0-9a-z]+$"
+                          privateDnsEnabled:
+                            type: boolean
+                            description: |
+                              Whether the service's own DNS name resolves to an
+                              Interface endpoint inside the VPC. Omitted, a new
+                              endpoint has it off.
+                          externalName:
+                            type: string
+                            description: |
+                              VPC endpoint ID to adopt (e.g., vpce-0123456789abcdef0).
+                              When set, Crossplane imports the existing endpoint and its
+                              associations instead of creating new ones.
+                          managementPolicies:
+                            type: array
+                            description: |
+                              Management operations for this endpoint and its
+                              associations. Overrides top-level if set.
+                            items:
+                              type: string
+                              enum:
+                              - "*"
+                              - Create
+                              - Observe
+                              - Update
+                              - Delete
+                              - LateInitialize
+                          forProvider:
+                            type: object
+                            description: |
+                              Pass-through for this endpoint's forProvider fields, such
+                              as policy, ipAddressType and dnsOptions. Each key replaces
+                              the template's whole value for that key: tags is the
+                              complete tag set (nothing is stamped; {} for no tags).
+                            x-kubernetes-preserve-unknown-fields: true
+
                     # Network-specific tags
                     tags:
                       type: object
                       description: |
                         Network-specific tags. Merged with spec.tags and
                         networkDefaults.tags (later wins).
+                      x-kubernetes-preserve-unknown-fields: true
+
+                    # Network-specific labels
+                    labels:
+                      type: object
+                      description: |
+                        Labels on this network's Kubernetes resources. Merged with
+                        spec.labels (the network's win).
+                      additionalProperties:
+                        type: string
                       x-kubernetes-preserve-unknown-fields: true
 
                     # Management policies override
@@ -580,6 +1232,25 @@ spec:
                       type: string
                       description: |
                         Share name. Becomes the RAMShare metadata.name (prefixed with Foundation name).
+                    shareName:
+                      type: string
+                      description: |
+                        Name of the resource share in AWS. Defaults to
+                        <foundation name>-<name>. Set it to the existing name when
+                        importing a share.
+                    externalName:
+                      type: string
+                      description: |
+                        ARN of an existing RAM resource share to import
+                        (arn:aws:ram:<region>:<account-id>:resource-share/<id>).
+                        Leave empty to create a new share. Its resource and principal
+                        associations are adopted without external names.
+                    forProvider:
+                      type: object
+                      description: |
+                        Override any forProvider field on the ResourceShare. Keys here
+                        overwrite template defaults (tags replaces the whole tag set).
+                      x-kubernetes-preserve-unknown-fields: true
                     region:
                       type: string
                       description: AWS region for this RAM share. Defaults to spec.region.
@@ -631,7 +1302,8 @@ spec:
                     principals:
                       type: array
                       description: |
-                        Principals to share with. Can be accounts, OUs, or the organization.
+                        Principals to share with. Can be accounts, OUs, the organization,
+                        IAM roles and users, or services.
                         Account names from spec.accounts[] are automatically resolved to account IDs.
                       items:
                         type: object
@@ -645,12 +1317,14 @@ spec:
                           type:
                             type: string
                             description: Principal type.
-                            enum: [account, organization, organizationalUnit]
+                            enum: [account, organization, organizationalUnit, iamRole, iamUser, service]
                           id:
                             type: string
                             description: |
                               Direct principal ID (account ID, org ID, or OU ID).
                               For accounts, can also use account name from spec.accounts[].
+                              For services, the service principal
+                              (e.g., pca-connector-ad.amazonaws.com); required.
                           accountRef:
                             type: string
                             description: |
@@ -659,8 +1333,9 @@ spec:
                           arn:
                             type: string
                             description: |
-                              Direct principal ARN (for organization or OU).
-                              Required for organization and organizationalUnit types if not using ouRef.
+                              Direct principal ARN (for organization, OU, IAM role or IAM user).
+                              Required for organization and organizationalUnit types if not using ouRef,
+                              and for iamRole and iamUser types.
                           ouRef:
                             type: string
                             description: |

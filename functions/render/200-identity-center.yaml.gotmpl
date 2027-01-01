@@ -4,7 +4,9 @@
 # IdentityCenter XRD
 # ==================
 # Creates the aws-identity-center XRD with groups, users, permission sets, and assignments.
-# Account assignments use resolved account IDs from the Organization XRD status.
+# Groups, users and permission sets are passed through as given (every field,
+# JSON-encoded), so the IdentityCenter XRD is the single place that defines them.
+# The only rewrite is account names -> account IDs (see 008-state-foundation-identity-center).
 
 {{- if $state.foundation.identityCenter.render }}
 {{- $ic := $state.foundation.identityCenter }}
@@ -17,111 +19,28 @@ metadata:
     {{ setResourceNameAnnotation "identity-center" }}
 spec:
   managementPolicies: {{ toJson $state.foundation.managementPolicies }}
-  organizationName: {{ $state.foundation.name }}
-  region: {{ $ic.region }}
+  organizationName: {{ $state.foundation.name | toJson }}
+  region: {{ $ic.region | toJson }}
   providerConfigRef:
-    name: {{ $ic.providerConfig.name }}
-    kind: {{ $ic.providerConfig.kind }}
+    name: {{ $ic.providerConfig.name | toJson }}
+    kind: {{ $ic.providerConfig.kind | toJson }}
   labels: {{ $state.foundation.labels | toJson }}
-  identityStoreId: {{ $ic.identityStoreId }}
+  identityStoreId: {{ $ic.identityStoreId | toJson }}
   {{- if $ic.instanceArn }}
   identityCenter:
-    instanceArn: {{ $ic.instanceArn }}
-    sessionDuration: {{ $ic.sessionDuration }}
-  {{- end }}
-  {{- if gt (len $ic.groups) 0 }}
-  groups:
-    {{- range $group := $ic.groups }}
-    - name: {{ $group.name }}
-      {{- if $group.displayName }}
-      displayName: {{ $group.displayName }}
-      {{- end }}
-      {{- if $group.description }}
-      description: {{ $group.description }}
-      {{- end }}
-      {{- if $group.externalName }}
-      externalName: {{ $group.externalName | quote }}
-      {{- end }}
-      {{- if $group.managementPolicies }}
-      managementPolicies: {{ toJson $group.managementPolicies }}
-      {{- end }}
+    instanceArn: {{ $ic.instanceArn | toJson }}
+    sessionDuration: {{ $ic.sessionDuration | toJson }}
+    {{- if $ic.relayState }}
+    relayState: {{ $ic.relayState | toJson }}
     {{- end }}
   {{- end }}
-  {{- if gt (len $ic.users) 0 }}
-  users:
-    {{- range $user := $ic.users }}
-    - username: {{ $user.username }}
-      email: {{ $user.email }}
-      {{- if $user.firstName }}
-      firstName: {{ $user.firstName }}
-      {{- end }}
-      {{- if $user.lastName }}
-      lastName: {{ $user.lastName }}
-      {{- end }}
-      {{- if $user.displayName }}
-      displayName: {{ $user.displayName }}
-      {{- end }}
-      {{- if $user.groups }}
-      groups: {{ toJson $user.groups }}
-      {{- end }}
-      {{- if $user.groupMembershipExternalNames }}
-      groupMembershipExternalNames: {{ toJson $user.groupMembershipExternalNames }}
-      {{- end }}
-      {{- if $user.externalName }}
-      externalName: {{ $user.externalName | quote }}
-      {{- end }}
-      {{- if $user.managementPolicies }}
-      managementPolicies: {{ toJson $user.managementPolicies }}
-      {{- end }}
-    {{- end }}
+  {{- with $ic.groups }}
+  groups: {{ toJson . }}
   {{- end }}
-  {{- if gt (len $ic.permissionSets) 0 }}
-  permissionSets:
-    {{- range $ps := $ic.permissionSets }}
-    - name: {{ $ps.name }}
-      {{- if $ps.description }}
-      description: {{ $ps.description }}
-      {{- end }}
-      {{- if $ps.sessionDuration }}
-      sessionDuration: {{ $ps.sessionDuration }}
-      {{- end }}
-      {{- if $ps.inlinePolicy }}
-      inlinePolicy: |
-        {{ $ps.inlinePolicy | nindent 8 }}
-      {{- end }}
-      {{- if $ps.managedPolicies }}
-      managedPolicies: {{ toJson $ps.managedPolicies }}
-      {{- end }}
-      {{- if $ps.customerManagedPolicies }}
-      customerManagedPolicies:
-        {{- range $cmp := $ps.customerManagedPolicies }}
-        - name: {{ $cmp.name }}
-          {{- if $cmp.path }}
-          path: {{ $cmp.path }}
-          {{- end }}
-        {{- end }}
-      {{- end }}
-      {{- if $ps.externalName }}
-      externalName: {{ $ps.externalName | quote }}
-      {{- end }}
-      {{- if $ps.managementPolicies }}
-      managementPolicies: {{ toJson $ps.managementPolicies }}
-      {{- end }}
-      {{- if $ps.assignmentManagementPolicies }}
-      assignmentManagementPolicies: {{ toJson $ps.assignmentManagementPolicies }}
-      {{- end }}
-      {{- $psAssignToAccounts := $ps.assignToAccounts | default list }}
-      {{- $psAssignToGroups := $ps.assignToGroups | default list }}
-      {{- $psAssignToUsers := $ps.assignToUsers | default list }}
-      {{- if gt (len $psAssignToAccounts) 0 }}
-      assignToAccounts: {{ toJson $psAssignToAccounts }}
-      {{- end }}
-      {{- if gt (len $psAssignToGroups) 0 }}
-      assignToGroups: {{ toJson $psAssignToGroups }}
-      {{- end }}
-      {{- if gt (len $psAssignToUsers) 0 }}
-      assignToUsers: {{ toJson $psAssignToUsers }}
-      {{- end }}
-    {{- end }}
+  {{- with $ic.users }}
+  users: {{ toJson . }}
+  {{- end }}
+  {{- with $ic.permissionSets }}
+  permissionSets: {{ toJson . }}
   {{- end }}
 {{- end }}

@@ -1,0 +1,204 @@
+# Import a VPC whose shape the subnet layout cannot describe
+# ==========================================================
+# One network entry holds everything the Network package can state about an
+# existing VPC, so it needs no Network file of its own:
+# - a secondary IPv4 range, and a subnet in it
+# - subnets listed one by one, sharing route tables across zones (routeTable)
+# - a route table no subnet uses, static routes, and a table with no way out
+# - a transit gateway attachment in two of the subnets
+# - a second flow log
+# - a gateway and an interface VPC endpoint
+#
+# The blocks are the Network's own: copy them from a Network's spec as they are.
+# Everything is Observe-only, so applying it reads AWS and changes nothing.
+
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: Foundation
+metadata:
+  name: acme
+  namespace: default
+spec:
+  managementPolicies: ["Observe"]
+
+  providerConfigRef:
+    name: aws-management
+    kind: ProviderConfig
+
+  region: us-east-2
+
+  networks:
+    # No `account`: this VPC is in the management account. For a VPC in a member
+    # account, name the account as in spec.accounts.
+    - name: shared
+      region: us-east-2
+
+      vpc:
+        cidr: 10.60.0.0/16
+        externalName: vpc-0123456789abcdef0
+        secondaryCidrs:
+          - name: pods
+            cidr: 100.64.0.0/16
+            externalName: vpc-cidr-assoc-0123456789abcdef0
+        forProvider:
+          tags:
+            Name: shared
+
+      # routeTable is the key of the table a subnet uses. Without it, public
+      # subnets share `public` and a private subnet uses its zone's table.
+      subnets:
+        - name: shared-public-a
+          externalName: subnet-0111111111111111a
+          cidr: 10.60.0.0/24
+          availabilityZone: a
+          public: true
+          forProvider:
+            tags: {}
+        - name: shared-app-a
+          externalName: subnet-0222222222222222a
+          cidr: 10.60.16.0/20
+          availabilityZone: a
+          routeTable: app
+          forProvider:
+            tags: {}
+        - name: shared-app-b
+          externalName: subnet-0333333333333333b
+          cidr: 10.60.32.0/20
+          availabilityZone: b
+          routeTable: app
+          forProvider:
+            tags: {}
+        - name: shared-db-a
+          externalName: subnet-0444444444444444a
+          cidr: 10.60.48.0/24
+          availabilityZone: a
+          routeTable: db
+          forProvider:
+            tags: {}
+        # In the secondary range, on the default table of zone b.
+        - name: shared-pods-b
+          externalName: subnet-0555555555555555b
+          cidr: 100.64.0.0/18
+          availabilityZone: b
+          forProvider:
+            tags: {}
+
+      internetGateway:
+        externalName: igw-0123456789abcdef0
+        forProvider:
+          tags: {}
+
+      nat:
+        enabled: true
+        strategy: SingleAz
+        externalNames:
+          a: nat-0ddddddddddddddd0
+        eipExternalNames:
+          a: eipalloc-0eeeeeeeeeeeeeee0
+        forProvider:
+          a:
+            tags: {}
+        eipForProvider:
+          a:
+            tags: {}
+
+      # A table's key is `public`, or `{tier}-{routeTable}`.
+      routeTables:
+        # A table no subnet uses. It has only the routes stated below.
+        additionalKeys:
+          - private-spare
+        externalNames:
+          public: rtb-0aaaaaaaaaaaaaaa0
+          private-app: rtb-0bbbbbbbbbbbbbbb1
+          private-db: rtb-0ccccccccccccccc2
+          private-b: rtb-0ddddddddddddddd3
+          private-spare: rtb-0eeeeeeeeeeeeeee4
+        associationExternalNames:
+          shared-public-a: rtbassoc-0aaaa11111111111a
+          shared-app-a: rtbassoc-0bbbb22222222222a
+          shared-app-b: rtbassoc-0cccc33333333333b
+          shared-db-a: rtbassoc-0dddd44444444444a
+          shared-pods-b: rtbassoc-0eeee55555555555b
+        forProvider:
+          public:
+            tags: {}
+          private-app:
+            tags:
+              Name: shared-app
+          private-db:
+            tags: {}
+          private-b:
+            tags: {}
+          private-spare:
+            tags: {}
+        # Next to the default routes (internet gateway, NAT gateway).
+        routes:
+          private-app:
+            - destination: 10.0.0.0/8
+              target: tgw-0123456789abcdef0
+              externalName: rtb-0bbbbbbbbbbbbbbb1_10.0.0.0/8
+          private-spare:
+            - destination: 0.0.0.0/0
+              target: tgw-0123456789abcdef0
+              externalName: rtb-0eeeeeeeeeeeeeee4_0.0.0.0/0
+        # The database table has no default routes.
+        defaultRoutes:
+          private-db: false
+
+      # In the application subnets only (left out, it would name every private one).
+      transitGateway:
+        enabled: true
+        externalName: tgw-attach-0123456789abcdef0
+        config:
+          tgwId: tgw-0123456789abcdef0
+        forProvider:
+          subnetIdRefs:
+            - name: shared-app-a
+            - name: shared-app-b
+          tags: {}
+
+      # The first flow log, and any further ones.
+      flowLogs:
+        enabled: true
+        externalName: fl-0123456789abcdef0
+        config:
+          destination: s3
+          logDestinationArn: arn:aws:s3:::example-vpc-flow-logs
+        forProvider:
+          tags: {}
+      additionalFlowLogs:
+        - name: rejected
+          externalName: fl-0123456789abcdef1
+          config:
+            destination: cloudwatch
+            logDestinationArn: arn:aws:logs:us-east-2:111111111111:log-group:rejected-traffic
+            iamRoleArn: arn:aws:iam::111111111111:role/example-flow-logs
+            trafficType: REJECT
+          forProvider:
+            maxAggregationInterval: 60
+            tags: {}
+
+      # A gateway endpoint names route tables by key, an interface endpoint its
+      # subnets by name.
+      vpcEndpoints:
+        - name: s3
+          type: Gateway
+          serviceName: com.amazonaws.us-east-2.s3
+          externalName: vpce-0123456789abcdef0
+          routeTables:
+            - private-app
+            - private-spare
+          forProvider:
+            tags: {}
+        - name: ecr-api
+          type: Interface
+          serviceName: com.amazonaws.us-east-2.ecr.api
+          externalName: vpce-0123456789abcdef1
+          subnets:
+            - shared-app-a
+            - shared-app-b
+          securityGroupIds:
+            - sg-0123456789abcdef0
+          privateDnsEnabled: true
+          forProvider:
+            tags:
+              Name: ecr-api

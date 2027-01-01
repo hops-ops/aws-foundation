@@ -5,6 +5,24 @@
 # =========================
 # Networks computed state with render flags and resolved IPAM pool IDs.
 
+{{- /*
+  foundation.fillDefaults: give .into every key of .from that .into does not state.
+  A key .into states is kept whatever its value (false, "", 0, [], {}): sprig's merge
+  would overwrite those with the default. Only where both hold a non-empty map are
+  the two combined, by the same rule one level down.
+*/ -}}
+{{- define "foundation.fillDefaults" -}}
+  {{- $into := .into -}}
+  {{- range $key, $value := .from -}}
+    {{- $own := get $into $key -}}
+    {{- if or (not (hasKey $into $key)) (kindIs "invalid" $own) -}}
+      {{- $_ := set $into $key (deepCopy $value) -}}
+    {{- else if and (kindIs "map" $value) (kindIs "map" $own) (gt (len $own) 0) -}}
+      {{- template "foundation.fillDefaults" (dict "into" $own "from" $value) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
 {{- $eff := $state.spec.effective }}
 {{- $networks := $eff.networks.items | default list }}
 {{- $networkDefaults := $eff.networkDefaults }}
@@ -12,6 +30,18 @@
 
 # Networks render flag from spec.effective.networks.enabled
 {{- $render := $eff.networks.enabled }}
+
+# What a network does not state itself: networkDefaults, and for tags
+# networkDefaults.tags over spec.tags; for labels spec.labels
+{{- $defaultTags := deepCopy $networkDefaults.tags }}
+{{- template "foundation.fillDefaults" (dict "into" $defaultTags "from" $tags) }}
+{{- $defaults := dict
+  "subnetLayout" $networkDefaults.subnetLayout
+  "nat" $networkDefaults.nat
+  "flowLogs" $networkDefaults.flowLogs
+  "tags" $defaultTags
+  "labels" $eff.labels
+}}
 
 # Build processed networks list with resolved values
 {{- $processedNetworks := list }}
@@ -28,17 +58,15 @@
     {{- $networkProviderConfig = $eff.providerConfigRef.name }}
   {{- end }}
 
-  # Merge subnet layout: defaults -> network-specific
-  {{- $mergedSubnetLayout := merge ($network.subnetLayout | default dict) $networkDefaults.subnetLayout }}
-
-  # Merge NAT: defaults -> network-specific
-  {{- $mergedNat := merge ($network.nat | default dict) $networkDefaults.nat }}
-
-  # Merge flow logs: defaults -> network-specific
-  {{- $mergedFlowLogs := merge ($network.flowLogs | default dict) $networkDefaults.flowLogs }}
-
-  # Merge tags: spec.tags -> networkDefaults.tags -> network-specific
-  {{- $mergedTags := merge ($network.tags | default dict) $networkDefaults.tags $tags }}
+  # subnetLayout, nat, flowLogs, tags and labels: what the network states, completed from
+  # the defaults (see foundation.fillDefaults)
+  {{- $own := dict }}
+  {{- range $key := list "subnetLayout" "nat" "flowLogs" "tags" "labels" }}
+    {{- if hasKey $network $key }}
+      {{- $_ := set $own $key (get $network $key) }}
+    {{- end }}
+  {{- end }}
+  {{- template "foundation.fillDefaults" (dict "into" $own "from" $defaults) }}
 
   # IPAM configuration - resolve poolRef to poolId
   {{- $networkIpam := $network.ipam | default dict }}
@@ -102,15 +130,19 @@
     "account" $networkAccount
     "region" $networkRegion
     "providerConfig" $networkProviderConfig
-    "subnetLayout" $mergedSubnetLayout
-    "nat" $mergedNat
-    "flowLogs" $mergedFlowLogs
-    "tags" $mergedTags
+    "subnetLayout" $own.subnetLayout
+    "subnets" ($network.subnets | default list)
+    "nat" $own.nat
+    "flowLogs" $own.flowLogs
+    "additionalFlowLogs" ($network.additionalFlowLogs | default list)
+    "tags" $own.tags
+    "labels" $own.labels
     "vpc" ($network.vpc | default dict)
     "internetGateway" ($network.internetGateway | default dict)
     "egressOnlyInternetGateway" ($network.egressOnlyInternetGateway | default dict)
     "routeTables" ($network.routeTables | default dict)
     "transitGateway" ($network.transitGateway | default dict)
+    "vpcEndpoints" ($network.vpcEndpoints | default list)
     "managementPolicies" ($network.managementPolicies | default $eff.managementPolicies)
     "ipam" (dict
       "ipv4" (dict
@@ -125,6 +157,8 @@
         "poolId" $ipv6UlaPoolId
         "netmaskLength" $ipv6UlaNetmaskLength
       )
+      "ipv6Gua" ($networkIpam.ipv6Gua | default dict)
+      "resourcePlanning" ($networkIpam.resourcePlanning | default dict)
     )
   }}
   {{- $processedNetworks = append $processedNetworks $processedNetwork }}

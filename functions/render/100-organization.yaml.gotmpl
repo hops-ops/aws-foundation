@@ -3,7 +3,8 @@
 #
 # Organization XRD
 # =================
-# Creates the aws-organization XRD with OUs, accounts, and delegated admins.
+# Creates the aws-organization XRD with OUs, accounts (in OUs or directly under
+# the organization root), and delegated admins.
 
 {{- if $state.foundation.organization.render }}
 {{- $org := $state.foundation.organization }}
@@ -21,8 +22,8 @@ spec:
   externalName: {{ $org.externalName | quote }}
   {{- end }}
   providerConfigRef:
-    name: {{ $state.foundation.providerConfig.name }}
-    kind: {{ $state.foundation.providerConfig.kind }}
+    name: {{ $state.foundation.providerConfig.name | toJson }}
+    kind: {{ $state.foundation.providerConfig.kind | toJson }}
   labels: {{ $state.foundation.labels | toJson }}
   tags:
     {{- toYaml $state.foundation.tags | nindent 4 }}
@@ -31,21 +32,30 @@ spec:
     {{- if gt (len $org.awsServiceAccessPrincipals) 0 }}
     awsServiceAccessPrincipals: {{ toJson $org.awsServiceAccessPrincipals }}
     {{- end }}
+    {{- if $org.featureSet }}
+    featureSet: {{ $org.featureSet | toJson }}
+    {{- end }}
+    {{- if $org.enabledPolicyTypesStated }}
+    enabledPolicyTypes: {{ toJson $org.enabledPolicyTypes }}
+    {{- end }}
   {{- if gt (len $org.ousWithAccounts) 0 }}
   organizationalUnits:
     {{- range $ou := $org.ousWithAccounts }}
-    - path: {{ $ou.path }}
+    - path: {{ $ou.path | toJson }}
       {{- if $ou.externalName }}
       externalName: {{ $ou.externalName | quote }}
       {{- end }}
       {{- if $ou.managementPolicies }}
       managementPolicies: {{ toJson $ou.managementPolicies }}
       {{- end }}
+      {{- with $ou.forProvider }}
+      forProvider: {{ toJson . }}
+      {{- end }}
       {{- $ouAccounts := $ou.accounts | default list }}
       {{- if gt (len $ouAccounts) 0 }}
       accounts:
         {{- range $account := $ouAccounts }}
-        - name: {{ $account.name }}
+        - name: {{ $account.name | toJson }}
           email: {{ $account.email }}
           {{- if $account.externalName }}
           externalName: {{ $account.externalName | quote }}
@@ -57,7 +67,31 @@ spec:
           tags:
             {{- toYaml $account.tags | nindent 12 }}
           {{- end }}
+          {{- with $account.forProvider }}
+          forProvider: {{ toJson . }}
+          {{- end }}
         {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+  {{- /* Accounts with no ou: placed directly under the organization root */}}
+  {{- if gt (len $org.rootAccounts) 0 }}
+  accounts:
+    {{- range $account := $org.rootAccounts }}
+    - name: {{ $account.name | toJson }}
+      email: {{ $account.email }}
+      {{- if $account.externalName }}
+      externalName: {{ $account.externalName | quote }}
+      {{- end }}
+      {{- if $account.managementPolicies }}
+      managementPolicies: {{ toJson $account.managementPolicies }}
+      {{- end }}
+      {{- if $account.tags }}
+      tags:
+        {{- toYaml $account.tags | nindent 8 }}
+      {{- end }}
+      {{- with $account.forProvider }}
+      forProvider: {{ toJson . }}
       {{- end }}
     {{- end }}
   {{- end }}
@@ -65,8 +99,18 @@ spec:
   delegatedAdministrators:
     {{- range $da := $eff.delegatedAdministrators }}
     - servicePrincipal: {{ $da.servicePrincipal }}
+      {{- /* An account of this Foundation by name, or any account by its ID */}}
+      {{- if $da.account }}
       accountRef:
-        name: {{ $da.account }}
+        name: {{ $da.account | toJson }}
+      {{- end }}
+      {{- if $da.accountId }}
+      accountId: {{ $da.accountId | toJson }}
+      {{- end }}
     {{- end }}
+  {{- end }}
+  {{- /* Policies and their attachments - passed through as given */}}
+  {{- if gt (len $eff.policies) 0 }}
+  policies: {{ toJson $eff.policies }}
   {{- end }}
 {{- end }}

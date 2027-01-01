@@ -106,6 +106,14 @@ spec:
         - Update
         - LateInitialize
 
+    # No `ou`: this account sits directly under the organization root.
+    # Observe only: read it, never modify, move, or close it.
+    - name: legacy
+      email: legacy@example.com
+      externalName: "555555555555"
+      managementPolicies:
+        - Observe
+
   # ---------------------------------------------------------------------------
   # Identity Center (optional)
   # ---------------------------------------------------------------------------

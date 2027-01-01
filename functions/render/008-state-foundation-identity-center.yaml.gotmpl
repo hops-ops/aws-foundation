@@ -7,31 +7,47 @@
 
 {{- $eff := $state.spec.effective }}
 {{- $ic := $eff.identityCenter }}
+{{- $accountNameToId := $state.observed.organization.accountNameToId }}
 
 # Identity center is enabled if identityStoreId is provided
 {{- $render := $ic.enabled }}
 
-# Build permission sets with resolved account IDs for assignments
-# Permission sets can reference accounts by name which need to be resolved to IDs
+# Build permission sets with resolved account IDs for assignments.
+# assignToAccounts[] and assignments[].accountId may be an account name from
+# spec.accounts[].name or an account ID. A name the Organization has resolved
+# becomes its ID; anything else is passed on as given.
+# Every other field is kept exactly as given (including empty values such as
+# description: ""), so the copy is edited with set, not merged.
 {{- $permissionSetsWithResolvedAccounts := list }}
 {{- range $ps := $ic.permissionSets }}
-  {{- $resolvedAccountIds := list }}
+  {{- $resolved := deepCopy $ps }}
 
-  # Resolve assignToAccounts (which may be account names or IDs)
-  {{- range $accountRef := ($ps.assignToAccounts | default list) }}
-    # Check if this is an account name that needs resolution
-    {{- $resolvedId := get $state.observed.organization.accountNameToId $accountRef }}
-    {{- if and $resolvedId (ne $resolvedId "Pending") }}
-      {{- $resolvedAccountIds = append $resolvedAccountIds $resolvedId }}
-    {{- else }}
-      # Assume it's already an account ID
-      {{- $resolvedAccountIds = append $resolvedAccountIds $accountRef }}
+  {{- if hasKey $ps "assignToAccounts" }}
+    {{- $accountIds := list }}
+    {{- range $accountRef := ($ps.assignToAccounts | default list) }}
+      {{- $accountId := get $accountNameToId $accountRef }}
+      {{- if or (not $accountId) (eq $accountId "Pending") }}
+        {{- $accountId = $accountRef }}
+      {{- end }}
+      {{- $accountIds = append $accountIds $accountId }}
     {{- end }}
+    {{- $resolved = set $resolved "assignToAccounts" $accountIds }}
   {{- end }}
 
-  {{- $permissionSetsWithResolvedAccounts = append $permissionSetsWithResolvedAccounts (merge (dict
-    "assignToAccounts" $resolvedAccountIds
-  ) $ps) }}
+  {{- if hasKey $ps "assignments" }}
+    {{- $assignments := list }}
+    {{- range $assignment := ($ps.assignments | default list) }}
+      {{- $assignment = deepCopy $assignment }}
+      {{- $accountId := get $accountNameToId (toString $assignment.accountId) }}
+      {{- if and $accountId (ne $accountId "Pending") }}
+        {{- $assignment = set $assignment "accountId" $accountId }}
+      {{- end }}
+      {{- $assignments = append $assignments $assignment }}
+    {{- end }}
+    {{- $resolved = set $resolved "assignments" $assignments }}
+  {{- end }}
+
+  {{- $permissionSetsWithResolvedAccounts = append $permissionSetsWithResolvedAccounts $resolved }}
 {{- end }}
 
 # Set foundation.identityCenter slice
@@ -42,6 +58,7 @@
   "identityStoreId" $ic.identityStoreId
   "instanceArn" $ic.instanceArn
   "sessionDuration" $ic.sessionDuration
+  "relayState" (dig "identityCenter" "relayState" "" $state.spec.raw)
   "groups" $ic.groups
   "users" $ic.users
   "permissionSets" $permissionSetsWithResolvedAccounts

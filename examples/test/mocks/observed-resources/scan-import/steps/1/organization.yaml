@@ -1,0 +1,33 @@
+# Organization XR - observed, with the root-level account in status.accounts
+apiVersion: aws.hops.ops.com.ai/v1alpha1
+kind: Organization
+metadata:
+  name: acme
+  namespace: default
+  annotations:
+    crossplane.io/composition-resource-name: organization
+    gotemplating.fn.crossplane.io/composition-resource-name: organization
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: Available
+      lastTransitionTime: "2024-01-01T00:00:00Z"
+  organizationId: o-abc123def4
+  managementAccountId: "111111111111"
+  rootId: r-ab12
+  organizationalUnits:
+    Infrastructure: ou-ab12-infra001
+    Workloads: ou-ab12-work0001
+    Workloads/Prod: ou-ab12-prod0001
+  accounts:
+    - name: network
+      id: "222222222222"
+      ready: true
+    - name: prod
+      id: "333333333333"
+      ready: true
+    - name: legacy
+      id: "444444444444"
+      ready: true
+  ready: true

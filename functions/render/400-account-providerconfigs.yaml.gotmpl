@@ -3,8 +3,13 @@
 #
 # Account ProviderConfigs
 # =======================
-# Creates ProviderConfigs that assume OrganizationAccountAccessRole into each account.
-# AWS automatically creates this role when accounts are created via Organizations.
+# Creates ProviderConfigs that assume a role in each account: by default
+# OrganizationAccountAccessRole, which AWS creates in accounts created via
+# Organizations. An account that joined by invitation has it only if someone made
+# it: memberAccountsProviderConfigs.roleName (all accounts) or accounts[].roleName
+# (one account) names the role to assume instead.
+# The credentials it starts from are memberAccountsProviderConfigs.credentials:
+# by default {source: PodIdentity}, which only works on EKS.
 #
 # Each account gets a ProviderConfig named after the account, allowing downstream
 # resources to reference the account by name.
@@ -21,6 +26,7 @@
   {{- $accountId := get $state.observed.organization.accountNameToId $accountName }}
   {{- $accountReady := get $state.observed.organization.accountNameReady $accountName }}
   {{- $resourceName := printf "account-pc-%s" $accountName }}
+  {{- $roleName := $account.roleName | default $memberPCs.roleName }}
 
   {{- if and $accountReady (ne $accountId "Pending") }}
 ---
@@ -37,14 +43,13 @@ spec:
       apiVersion: aws.m.upbound.io/v1beta1
       kind: ProviderConfig
       metadata:
-        name: {{ $accountName }}
+        name: {{ $accountName | toJson }}
         namespace: {{ $memberPCs.namespace }}
-        labels: {{ merge $state.foundation.labels (dict "hops.ops.com.ai/account-name" $accountName) | toJson }}
+        labels: {{ merge (dict) $state.foundation.labels (dict "hops.ops.com.ai/account-name" $accountName) | toJson }}
       spec:
         assumeRoleChain:
-          - roleARN: arn:aws:iam::{{ $accountId }}:role/OrganizationAccountAccessRole
-        credentials:
-          source: PodIdentity
+          - roleARN: {{ printf "arn:aws:iam::%s:role/%s" $accountId $roleName | toJson }}
+        credentials: {{ toJson $memberPCs.credentials }}
   providerConfigRef:
     kind: {{ $state.foundation.k8sProviderConfig.kind }}
     name: {{ $state.foundation.k8sProviderConfig.name }}

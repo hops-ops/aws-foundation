@@ -123,6 +123,16 @@
       {{- end }}
     {{- end }}
 
+    # IAM roles, IAM users and services are stated directly: nothing to resolve
+    {{- if or (eq $principalType "iamRole") (eq $principalType "iamUser") }}
+      {{- if eq $principalArn "" }}
+        {{- $allPrincipalsResolved = false }}
+      {{- end }}
+    {{- end }}
+    {{- if and (eq $principalType "service") (eq $principalId "") }}
+      {{- $allPrincipalsResolved = false }}
+    {{- end }}
+
     {{- $processedPrincipals = append $processedPrincipals (dict
       "name" $principalName
       "type" $principalType
@@ -141,6 +151,9 @@
   # Build processed RAM share entry
   {{- $processedShare := dict
     "name" $shareName
+    "shareName" ($share.shareName | default (printf "%s-%s" $eff.name $shareName))
+    "externalName" ($share.externalName | default "")
+    "forProvider" ($share.forProvider | default dict)
     "render" $shouldRender
     "region" $shareRegion
     "providerConfigRef" $providerConfigRef

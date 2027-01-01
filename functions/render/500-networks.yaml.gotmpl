@@ -20,10 +20,10 @@ metadata:
 spec:
   managementPolicies: {{ toJson $network.managementPolicies }}
   providerConfigRef:
-    name: {{ $network.providerConfig }}
+    name: {{ $network.providerConfig | toJson }}
     kind: ProviderConfig
   region: {{ $network.region }}
-  labels: {{ $state.foundation.labels | toJson }}
+  labels: {{ $network.labels | toJson }}
   {{- if gt (len $network.tags) 0 }}
   tags:
     {{- toYaml $network.tags | nindent 4 }}
@@ -32,7 +32,9 @@ spec:
   {{- /* IPAM configuration */}}
   {{- $ipv4 := $network.ipam.ipv4 }}
   {{- $ipv6Ula := $network.ipam.ipv6Ula }}
-  {{- if or $ipv4.enabled $ipv6Ula.enabled }}
+  {{- $ipv6Gua := $network.ipam.ipv6Gua }}
+  {{- $resourcePlanning := $network.ipam.resourcePlanning }}
+  {{- if or $ipv4.enabled $ipv6Ula.enabled (gt (len $ipv6Gua) 0) (gt (len $resourcePlanning) 0) }}
   ipam:
     {{- if $ipv4.enabled }}
     ipv4:
@@ -46,6 +48,13 @@ spec:
       poolId: {{ $ipv6Ula.poolId }}
       netmaskLength: {{ $ipv6Ula.netmaskLength }}
     {{- end }}
+    {{- /* ipv6Gua and resourcePlanning - passed through as given */}}
+    {{- if gt (len $ipv6Gua) 0 }}
+    ipv6Gua: {{ toJson $ipv6Gua }}
+    {{- end }}
+    {{- if gt (len $resourcePlanning) 0 }}
+    resourcePlanning: {{ toJson $resourcePlanning }}
+    {{- end }}
   {{- end }}
 
   {{- /* VPC configuration - pass through all fields */}}
@@ -58,6 +67,11 @@ spec:
   {{- if gt (len $network.subnetLayout) 0 }}
   subnetLayout:
     {{- toYaml $network.subnetLayout | nindent 4 }}
+  {{- end }}
+
+  {{- /* Explicit subnets - passed through as given */}}
+  {{- if gt (len $network.subnets) 0 }}
+  subnets: {{ toJson $network.subnets }}
   {{- end }}
 
   {{- /* NAT configuration - pass through all fields */}}
@@ -94,6 +108,14 @@ spec:
   {{- if gt (len $network.flowLogs) 0 }}
   flowLogs:
     {{- toYaml $network.flowLogs | nindent 4 }}
+  {{- end }}
+
+  {{- /* Further flow logs and VPC endpoints - passed through as given */}}
+  {{- if gt (len $network.additionalFlowLogs) 0 }}
+  additionalFlowLogs: {{ toJson $network.additionalFlowLogs }}
+  {{- end }}
+  {{- if gt (len $network.vpcEndpoints) 0 }}
+  vpcEndpoints: {{ toJson $network.vpcEndpoints }}
   {{- end }}
   {{- end }}
 {{- end }}

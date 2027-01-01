@@ -8,11 +8,13 @@
 {{- $eff := $state.spec.effective }}
 
 # Determine if organization should render
-# Enabled if: has OUs, has accounts, or has delegated admins
+# Enabled if: has OUs, accounts or policies, states the organization to adopt
+# (organization.externalName: it may hold nothing but its management account),
+# or has delegated admins
 {{- $ous := $eff.organizationalUnits }}
 {{- $accounts := $eff.accounts }}
 {{- $delegatedAdmins := $eff.delegatedAdministrators }}
-{{- $render := or (gt (len $ous) 0) (gt (len $accounts) 0) (gt (len $delegatedAdmins) 0) }}
+{{- $render := or $eff.organization.enabled (gt (len $delegatedAdmins) 0) }}
 
 # Build account lookup: name -> config
 {{- $accountsByName := dict }}
@@ -30,6 +32,15 @@
     {{- end }}
   {{- end }}
   {{- $ousWithAccounts = append $ousWithAccounts (merge $ou (dict "accounts" $ouAccounts)) }}
+{{- end }}
+
+# Accounts with no `ou` sit directly under the organization root.
+# (An account whose `ou` matches no declared OU is in neither list.)
+{{- $rootAccounts := list }}
+{{- range $account := $accounts }}
+  {{- if eq ($account.ou | default "") "" }}
+    {{- $rootAccounts = append $rootAccounts $account }}
+  {{- end }}
 {{- end }}
 
 # Build group lookup: name -> config
@@ -50,8 +61,12 @@
   "managementPolicies" $eff.organization.managementPolicies
   "externalName" $eff.organization.externalName
   "awsServiceAccessPrincipals" $eff.organization.awsServiceAccessPrincipals
+  "featureSet" $eff.organization.featureSet
+  "enabledPolicyTypesStated" $eff.organization.enabledPolicyTypesStated
+  "enabledPolicyTypes" $eff.organization.enabledPolicyTypes
   "accountsByName" $accountsByName
   "ousWithAccounts" $ousWithAccounts
+  "rootAccounts" $rootAccounts
   "groupsByName" $groupsByName
   "usersByName" $usersByName
 }}

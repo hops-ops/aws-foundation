@@ -36,9 +36,12 @@
 {{- $tags := merge (dict) $defaults ($spec.tags | default dict) }}
 
 # Organization spec with defaults
+# (enabledPolicyTypes is exact when stated: an empty list means "none enabled", which
+# `default` cannot tell from absent, so effective keeps whether the key was given)
 {{- $organization := $spec.organization | default dict }}
 {{- $organizationalUnits := $spec.organizationalUnits | default list }}
 {{- $accounts := $spec.accounts | default list }}
+{{- $policies := $spec.policies | default list }}
 {{- $delegatedAdministrators := $spec.delegatedAdministrators | default list }}
 
 # Identity Center spec with defaults
@@ -88,14 +91,18 @@
       "tags" $tags
 
       "organization" (dict
-        "enabled" (or (gt (len $organizationalUnits) 0) (gt (len $accounts) 0))
+        "enabled" (or (gt (len $organizationalUnits) 0) (gt (len $accounts) 0) (gt (len $policies) 0) (ne ($organization.externalName | default "") ""))
         "externalName" ($organization.externalName | default "")
         "managementPolicies" ($organization.managementPolicies | default ($spec.managementPolicies | default (list "*")))
         "awsServiceAccessPrincipals" ($organization.awsServiceAccessPrincipals | default list)
+        "featureSet" ($organization.featureSet | default "")
+        "enabledPolicyTypesStated" (hasKey $organization "enabledPolicyTypes")
+        "enabledPolicyTypes" ($organization.enabledPolicyTypes | default list)
       )
       "organizationalUnits" $organizationalUnits
       "accounts" $accounts
       "delegatedAdministrators" $delegatedAdministrators
+      "policies" $policies
 
       "identityCenter" (dict
         "enabled" ($identityCenter.enabled | default (ne ($identityCenter.identityStoreId | default "") ""))
@@ -127,6 +134,7 @@
         "managementPolicies" ($ipam.managementPolicies | default ($spec.managementPolicies | default (list "*")))
         "externalName" ($ipam.externalName | default "")
         "forProvider" ($ipam.forProvider | default dict)
+        "scopes" ($ipam.scopes | default list)
         "pools" $ipamPools
       )
 
@@ -134,6 +142,8 @@
         "enabled" $memberAccountsProviderConfigsEnabled
         "managementPolicies" ($memberAccountsProviderConfigs.managementPolicies | default (list "*"))
         "namespace" ($memberAccountsProviderConfigs.namespace | default "default")
+        "roleName" ($memberAccountsProviderConfigs.roleName | default "OrganizationAccountAccessRole")
+        "credentials" ($memberAccountsProviderConfigs.credentials | default (dict "source" "PodIdentity"))
       )
 
       "networkDefaults" (dict
